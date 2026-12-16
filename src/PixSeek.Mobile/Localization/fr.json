@@ -30,5 +30,14 @@
   "Pause": "Pause",
   "Subfolders": "Sous-dossiers",
   "Library": "Bibliothèque",
-  "AllPeople": "Toutes les personnes"
+  "AllPeople": "Toutes les personnes",
+  "CompressPhotos": "Compresser",
+  "SelectPhotos": "Sélectionnez des photos.",
+  "PhotoExportHint": "Choisissez un dossier de destination. Les originaux sont conservés. Une photo sans gain validé est copiée à l’identique.",
+  "ExportPhotos": "Exporter les photos",
+  "PhotoExportSummary": "{0} exportées · {1} compressées · {2:F2} Mio économisés · {3} erreurs",
+  "ExportCancelled": "Export annulé.",
+  "PerceptualLossless": "Perceptual Lossless",
+  "Quality": "Quality",
+  "BestCompression": "Best Compression"
 }

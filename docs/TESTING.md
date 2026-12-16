@@ -1,5 +1,23 @@
 # Tests et validation
 
+Les résultats chiffrés ci-dessous décrivent des campagnes datées, sur l'arbre et la machine de l'époque. Ils ne constituent pas une validation du code actuel. Les rapports dans `artifacts/` et `TestResults/` sont générés et peuvent avoir été nettoyés. Pour la couverture actuelle, consulter les fichiers de `tests/PixSeek.Tests` et relancer les tests nécessaires.
+
+La suite comprend aussi `AndroidCoreTests` et `MobileUiTests` pour les composants mobiles partagés. Ces tests et une compilation Android ne remplacent pas des essais sur téléphone ; les instructions de préparation figurent dans [ANDROID.md](ANDROID.md). Les tests de compression incluent l'export complet, ses copies et la conservation des données : voir [COMPRESSION.md](COMPRESSION.md).
+
+## Exécuter les tests actuels
+
+Depuis la racine du dépôt, après installation du SDK .NET 10 et préparation des dépendances natives Windows :
+
+```powershell
+pwsh -File scripts/bootstrap-windows.ps1
+dotnet restore PixSeek.slnx
+dotnet test tests/PixSeek.Tests/PixSeek.Tests.csproj -c Release --logger trx
+```
+
+La compilation des tests prépare les modèles requis ; des téléchargements peuvent être nécessaires. Les tests d'intégration utilisent notamment les modèles et les outils natifs réels. Utiliser `--filter` pour cibler une suite lorsque seule une partie est concernée.
+
+## Campagnes historiques
+
 Le 30 octobre 2026, `FastStartup_DisplaysCachedPhoto_BeforeStartingCodecProbes` vérifie que la miniature publique mise en cache est utilisable avant tout lancement de détection des codecs, puis qu'une annulation du panneau de compression est respectée après la fin de la détection. `CapabilityCacheTests` vérifie qu'un cache issu de vrais essais évite tout lancement d'outil lors de sa relecture. Les tests d'ouverture de compression attendent désormais `PendingCompressionOpen`. Le filtre démarrage/cache/options générales passe avec **9 tests réussis**. La mesure Headless isolée donne environ **104 ms** du début d'`InitializeAsync` à la miniature utilisable ; elle exclut le lancement du processus et ne garantit pas le temps de démarrage d'une installation Windows. Rapport : `artifacts/fast-startup-results/startup-fast-targeted.trx`, mesure : `artifacts/startup-first-viewport.json`.
 
 Une instance utilisateur verrouillant les sorties habituelles, la compilation Release a été validée sans l'arrêter avec `dotnet build PixSeek.slnx -c Release --no-restore -m:1 -p:OutputPath=artifacts/fast-startup-bin/` (sans avertissement). Les tests sont exécutés directement sur `tests/PixSeek.Tests/artifacts/fast-startup-bin/PixSeek.Tests.dll`. L'exécutable correspondant se trouve dans `PixSeek.Desktop/artifacts/fast-startup-bin/PixSeek.exe`. Les plateformes Linux, macOS et Android ne sont pas revalidées dans cette campagne.
@@ -30,7 +48,7 @@ Les tests CPU ONNX et codecs sont de vrais tests d'intégration, non substitués
 - Rendu réel Skia de la photothèque, de la recherche, des paramètres et du panneau superposé de compression, thème sombre et contrôle du nombre de lignes effectivement réalisées par le panneau virtualisé. Les lignes synthétiques de ce test servent seulement au test d'affichage ; elles ne sont pas des résultats sémantiques.
 - Filtres type/dossier automatiques, absence de sélection des lignes, conservation des instances de cartes/lignes/miniatures et de la sélection pendant les rafraîchissements d'indexation, sans remise à zéro des collections.
 - Clic droit sur une sélection, panneau dans le même TopLevel, modes et curseurs effectivement liés aux paramètres, conversion JPEG XL depuis le ViewModel avec destination personnalisée et sources conservées.
-- Destination personnalisée exclue des scans ultérieurs ; refus de sortie identique à l'entrée ; progression d'indexation monotone avec total fixe et étapes par frame vidéo.
+- Le comportement historique des destinations a évolué : la destination actuelle doit être indépendante de la source ; voir [COMPRESSION.md](COMPRESSION.md). La progression d'indexation est testée avec un total fixe et des étapes par frame vidéo.
 
 Les tests Headless écrivent `artifacts/pixseek-page-*.png`, `pixseek-gallery-dark.png` et `pixseek-compression-*.png`. Ils ne prouvent pas à eux seuls le bon fonctionnement du sélecteur natif de dossiers ou d'un lecteur vidéo avec sortie audio.
 

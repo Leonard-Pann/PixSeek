@@ -6,6 +6,9 @@ namespace PixSeek.Media;
 /// <summary>Exports an original without depending on decoders, codecs or metadata support.</summary>
 public sealed class OriginalMediaExporter
 {
+    private readonly ExportDestinationPaths destinations;
+    public OriginalMediaExporter() : this(new ExportDestinationPaths()) { }
+    internal OriginalMediaExporter(ExportDestinationPaths destinations) => this.destinations = destinations;
     public async Task<EncodingResult> CopyAsync(EncodingRequest request, string reason, IProgress<EncodingProgress> progress, CancellationToken ct)
     {
         var sourcePath = Path.GetFullPath(request.SourcePath);
@@ -32,32 +35,43 @@ public sealed class OriginalMediaExporter
             before.Refresh();
             if (!before.Exists || before.Length != length || before.LastWriteTimeUtc != modified || new FileInfo(temporary).Length != length || sourceHash != outputHash)
                 throw new IOException("La copie de l'original n'est pas vérifiée ou la source a changé ; aucun export validé.");
-            var final = requested;
-            for (var collision = 0; ; collision++)
+            foreach (var final in ExportDestinationPaths.Candidates(requested))
             {
                 ct.ThrowIfCancellationRequested();
+                if (!destinations.CanUse(final, sourcePath) || Directory.Exists(final) || SamePath(final, sourcePath)) continue;
                 if (File.Exists(final))
                 {
-                    if ((File.GetAttributes(final) & FileAttributes.ReparsePoint) == 0 && new FileInfo(final).Length == length && await HashAsync(final, ct) == sourceHash)
-                        return Result(final, sourceHash, outputHash);
-                    final = CollisionPath(requested, sourceHash, collision);
-                    if (SamePath(final, sourcePath)) throw new IOException("Collision avec le fichier source.");
+                    try
+                    {
+                        if ((File.GetAttributes(final) & FileAttributes.ReparsePoint) == 0 && new FileInfo(final).Length == length && await HashAsync(final, ct) == sourceHash)
+                        {
+                            destinations.Reserve(final, sourcePath);
+                            return Result(final, sourceHash, outputHash);
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                     continue;
                 }
                 // File.Move never overwrites an existing export or a user's unrelated file.
                 try { File.Move(temporary, final, false); }
-                catch (IOException) when (File.Exists(final)) { continue; }
+                catch (IOException) when (File.Exists(final) || Directory.Exists(final)) { continue; }
+                destinations.Reserve(final, sourcePath);
                 try { File.SetLastWriteTimeUtc(final, modified); File.SetCreationTimeUtc(final, created); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { }
                 progress.Report(new(1, "Original copié et vérifié SHA-256") { Phase = "Completed", EstimatedRemaining = TimeSpan.Zero });
                 return Result(final, sourceHash, outputHash);
             }
+            throw new IOException("Aucun nom de sortie disponible.");
 
             EncodingResult Result(string path, string srcHash, string dstHash) => new(request.SourcePath, path, length, length, "Copié",
                 "Copie identique octet pour octet, SHA-256 vérifié : toutes les pistes et métadonnées incorporées sont conservées. " + reason)
             { SourceSha256 = srcHash, OutputSha256 = dstHash };
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     public static async Task<string> HashAsync(string path, CancellationToken ct = default)
@@ -76,7 +90,5 @@ public sealed class OriginalMediaExporter
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
-    private static string CollisionPath(string requested, string hash, int collision) => Path.Combine(Path.GetDirectoryName(requested)!,
-        Path.GetFileNameWithoutExtension(requested) + "-original-" + hash[..12] + (collision == 0 ? "" : "-" + collision) + Path.GetExtension(requested));
     private static bool SamePath(string a, string b) => string.Equals(ExportPathPolicy.ResolvePath(a), ExportPathPolicy.ResolvePath(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 }

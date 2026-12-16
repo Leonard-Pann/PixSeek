@@ -12,11 +12,12 @@ public static class ExportFileDiscovery
     };
     private static readonly HashSet<string> AdditionalVideos = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".3gp", ".3g2", ".ogv", ".mpeg", ".mpg", ".ts", ".vob", ".mxf", ".flv", ".f4v", ".divx"
+        ".3gp", ".3g2", ".ogv", ".mpeg", ".mpg", ".ts", ".vob", ".mxf", ".flv", ".f4v", ".divx", ".mts", ".m2ts", ".m2v", ".dv", ".qt"
     };
     private static readonly HashSet<string> Sidecars = new(StringComparer.OrdinalIgnoreCase)
     { ".xmp", ".aae", ".srt", ".ass", ".ssa", ".vtt", ".thm", ".json", ".xml", ".mie", ".dop", ".pp3", ".on1", ".cos", ".col", ".nksc", ".icc", ".icm" };
     public static bool IsSidecar(string file) => Sidecars.Contains(Path.GetExtension(file));
+    public static bool IsMedia(string file) => MediaFormats.IsMedia(file) || AdditionalMedia.Contains(Path.GetExtension(file)) || AdditionalVideos.Contains(Path.GetExtension(file));
     public static MediaType TypeOf(string file) => AdditionalVideos.Contains(Path.GetExtension(file)) ? MediaType.Video : MediaFormats.TypeOf(file);
     public static IEnumerable<string> Enumerate(string root, bool recursive, CancellationToken ct, IReadOnlyCollection<string> excluded)
     {
@@ -28,7 +29,8 @@ public static class ExportFileDiscovery
             foreach (var file in Directory.EnumerateFiles(directory, "*", options))
             {
                 ct.ThrowIfCancellationRequested();
-                if (MediaFormats.IsMedia(file) || AdditionalMedia.Contains(Path.GetExtension(file)) || AdditionalVideos.Contains(Path.GetExtension(file)) || IsSidecar(file)) yield return file;
+                // Unknown formats and companion files must survive deletion of the source folder too.
+                yield return file;
             }
             if (!recursive) continue;
             foreach (var child in Directory.EnumerateDirectories(directory, "*", options))

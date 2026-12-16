@@ -140,7 +140,7 @@
   "EtaEstimate": "Temps restant estimé : {0}",
   "SavedSpace": "{0} économisés",
   "CompressionPhaseAnalysis": "Analyse des médias",
-  "CompressionPhaseBenchmark": "Vérification des encodeurs et de leur vitesse",
+  "CompressionPhaseBenchmark": "Test des encodeurs disponibles sur votre machine",
   "CompressionPhaseTrials": "Comparaison des candidats et de leur qualité",
   "CompressionPhaseEncoding": "Encodage",
   "CompressionPhaseVerification": "Vérification de la sortie",

@@ -1870,6 +1870,35 @@
       "size": 2619751,
       "license": "ImageMagick",
       "filename": "imagemagick-7.1.2_31-imagemagick_h7838ee9_2.conda"
+    },
+    {
+      "filename": "exiftool-13.68-pl5321ha770c72_0.conda",
+      "license": "GPL-1.0-or-later",
+      "version": "13.68",
+      "url": "https://conda.anaconda.org/conda-forge/linux-64/exiftool-13.68-pl5321ha770c72_0.conda",
+      "size": 4800164,
+      "name": "exiftool",
+      "build": "pl5321ha770c72_0",
+      "sha256": "e844d06388ff6a112f897c9c2dfd40d4f7ab04f2bf8fb2a73f751f69bfb1839b"
+    },
+    {
+      "license": "GPL-1.0-or-later OR Artistic-1.0-Perl",
+      "filename": "perl-5.32.1-7_hd590300_perl5.conda",
+      "sha256": "9ec32b6936b0e37bcb0ed34f22ec3116e75b3c0964f9f50ecea5f58734ed6ce9",
+      "name": "perl",
+      "version": "5.32.1",
+      "url": "https://conda.anaconda.org/conda-forge/linux-64/perl-5.32.1-7_hd590300_perl5.conda",
+      "build": "7_hd590300_perl5"
+    },
+    {
+      "filename": "libxcrypt-4.4.36-h280c20c_2.conda",
+      "license": "LGPL-2.1-or-later",
+      "version": "4.4.36",
+      "url": "https://conda.anaconda.org/conda-forge/linux-64/libxcrypt-4.4.36-h280c20c_2.conda",
+      "size": 101517,
+      "name": "libxcrypt",
+      "build": "h280c20c_2",
+      "sha256": "e990dcbccef61356655ab82f86395be6ba541e5ce46949eb32232226a3d847fe"
     }
   ],
   "ffmpeg": {
@@ -3846,5 +3875,11 @@
       }
     ],
     "version": "3.0.23-0+deb12u1"
+  },
+  "photoTools": {
+    "sha256": "f8f8c031881d4a76845d3b3482a4e0138bb017568dc76d33abd79d24856a4dec",
+    "filename": "jxl-linux-x86_64-static.zip",
+    "version": "0.11.2",
+    "url": "https://github.com/libjxl/libjxl/releases/download/v0.11.2/jxl-linux-x86_64-static.zip"
   }
 }

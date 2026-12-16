@@ -1,6 +1,6 @@
 # PixSeek
 
-Photothèque desktop multilingue : recherche sémantique locale dans les photos et vidéos, recherche de personnes et compression. Avalonia 12.1.1 / .NET 10 ; inférence ONNX sur CPU, sans serveur.
+Photothèque multilingue : recherche sémantique locale et recherche de personnes sur desktop et Android ; compression photo sur Windows, Linux et Android, export complet photo/vidéo sur desktop. Avalonia 12.1.1 / .NET 10 ; inférence ONNX sur CPU, sans serveur.
 
 ## Compiler sous Windows x64
 
@@ -27,10 +27,10 @@ Les corrections de sélection, filtre de personnes et performances de la version
 - Recherche de scènes vidéo à partir de frames réparties sur toute la durée ; ouverture au meilleur timestamp.
 - Personnes : références choisies par l'utilisateur, alias et détection/reconnaissance YuNet/SFace. [Fonctionnement détaillé](docs/PEOPLE.md).
 - Visionneuse intégrée, zoom photo et lecture vidéo LibVLC, navigation clavier, presse-papier.
-- Compression JPEG XL, PNG, AVIF et AV1/MKV, validation des sorties, sources conservées, jobs persistés.
+- Compression adaptative et export complet sur desktop : plusieurs codecs photo et vidéo selon les capacités, validation des sorties, copies de repli et jobs persistés. [Détails](docs/COMPRESSION.md).
 - Thèmes système/sombre/clair, cinq langues (anglais, français, italien, allemand, espagnol), paramètres sauvegardés automatiquement.
 
-Les [limites connues](docs/KNOWN_LIMITATIONS.md) précisent le périmètre et les validations. Le packaging Windows x64 est testé ; Linux/macOS restent expérimentaux.
+Les [limites connues](docs/KNOWN_LIMITATIONS.md) précisent le périmètre et les validations. Le packaging Windows x64 a été testé ; Linux/macOS restent expérimentaux. Une application [Android](docs/ANDROID.md) est également présente, avec un périmètre et des validations distincts.
 
 ## Stockage
 
@@ -83,6 +83,8 @@ Diagnostic sans interface :
 ```powershell
 ./artifacts/publish/win-x64/PixSeek.exe --diagnostics ./artifacts/diagnostics.json
 ```
+
+La préparation et la publication Android sont décrites dans [docs/ANDROID.md](docs/ANDROID.md).
 
 ## Organisation
 

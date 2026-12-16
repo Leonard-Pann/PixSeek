@@ -1,5 +1,7 @@
 # PixSeek 0.2.1 — corrections de lecture et de performances
 
+> Document historique : les changements, commandes et résultats ci-dessous concernent cette version ou campagne. Pour le fonctionnement actuel, voir [ARCHITECTURE.md](ARCHITECTURE.md), [COMPRESSION.md](COMPRESSION.md), [ANDROID.md](ANDROID.md) et [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Les artefacts générés peuvent avoir été nettoyés.
+
 Cette révision complète la [révision 0.2.0](UX_UPDATE_2026-10-20.md).
 
 ## Changements

@@ -67,6 +67,37 @@ public sealed class CompleteExportTests
         Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(target)!).Length);
     }
     [Fact]
+    public async Task IdenticalSources_WithSameRequestedName_StillHaveSeparateOutputs()
+    {
+        var e = Environment();
+        var a = await Write(e.Paths.Data, "source/a/photo.jpg", "Identical bytes");
+        var b = await Write(e.Paths.Data, "source/b/photo.jpg", "Identical bytes");
+        var target = Path.Combine(e.Paths.Data, "output/photo.jpg");
+        var exporter = new OriginalMediaExporter();
+        var request = new EncodingRequest(a, target, MediaType.Image, new(0, 0, 0, ""), new());
+        var first = await exporter.CopyAsync(request, "First", NoProgress, default);
+        var second = await exporter.CopyAsync(request with { SourcePath = b }, "Second", NoProgress, default);
+        var repeated = await exporter.CopyAsync(request with { SourcePath = b }, "Repeat", NoProgress, default);
+        Assert.Equal(Path.GetFullPath(target), first.DestinationPath);
+        Assert.Equal(Path.GetFullPath(Path.Combine(e.Paths.Data, "output/photo (2).jpg")), second.DestinationPath);
+        Assert.Equal(second.DestinationPath, repeated.DestinationPath);
+        Assert.Equal(2, Directory.GetFiles(Path.GetDirectoryName(target)!).Length);
+        Assert.True(await OriginalMediaExporter.IsVerifiedAsync(first)); Assert.True(await OriginalMediaExporter.IsVerifiedAsync(second));
+    }
+
+    [Fact]
+    public async Task MissingSelectedSource_DoesNotAbortRemainingFiles()
+    {
+        var e = Environment(); await e.Db.InitializeAsync();
+        var input = Path.Combine(e.Paths.Data, "source"); var output = Path.Combine(e.Paths.Data, "output");
+        var existing = await Write(input, "b.jpg", "Readable source"); var missing = Path.Combine(input, "a.jpg");
+        using var control = new JobControl();
+        var report = await e.Service.RunAsync(input, new() { ImageCodec = "original" }, control,
+            new ImmediateProgress<WorkProgress>(_ => { }), [missing, existing], output);
+        Assert.False(report.IsComplete); Assert.Single(report.Items, i => i.Status == "Échec"); Assert.Equal(1, report.CopiedCount);
+        Assert.Equal("Readable source", await File.ReadAllTextAsync(Path.Combine(output, "b.jpg")));
+    }
+    [Fact]
     public async Task CopyCancellation_NeverPublishesPartialFile()
     {
         var e = Environment(); var source = await Write(e.Paths.Data, "source/image.png", new string('x', 100_000));
@@ -80,7 +111,7 @@ public sealed class CompleteExportTests
     {
         var e = Environment(); await e.Db.InitializeAsync();
         var input = Path.Combine(e.Paths.Data, "source"); var output = Path.Combine(e.Paths.Data, "output");
-        string[] relative = ["same.jpg", "same.png", "nested/same.jpg", "nested/movie.mkv", "nested/modern.jxl", "nested/raw.nef", "nested/raw.xmp", "nested/movie.fr.srt", "nested/legacy.mxf", "nested/raw.nef.json", "PixSeek Optimized/legitimate.png"];
+        string[] relative = ["same.jpg", "same.png", "nested/same.jpg", "nested/movie.mkv", "nested/modern.jxl", "nested/raw.nef", "nested/raw.xmp", "nested/movie.fr.srt", "nested/legacy.mxf", "nested/raw.nef.json", "PixSeek Optimized/legitimate.png", "nested/unknown.camera-format", "nested/README", "nested/movie.MTS"];
         foreach (var path in relative) await Write(input, path, "Original " + path);
         using var control = new JobControl();
         var report = await e.Service.RunAsync(input, new() { ImageCodec = "original", VideoCodec = "original", KeepMetadata = false, Recursive = false }, control, new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
@@ -127,12 +158,75 @@ public sealed class CompleteExportTests
     {
         var e = Environment(); await e.Db.InitializeAsync(); var input = Path.Combine(e.Paths.Data, "source"); var output = Path.Combine(e.Paths.Data, "output");
         var source = await Write(input, "a.jpg", "Do not lose these bytes"); await Write(input, "b.jpg", "B");
-        Directory.CreateDirectory(Path.Combine(output, "a.jpg")); // Cannot publish a file at a directory's path.
         using var control = new JobControl();
-        var report = await e.Service.RunAsync(input, new() { ImageCodec = "original" }, control, new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
+        CompressionReport report;
+        await using (var locked = new FileStream(source, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            report = await e.Service.RunAsync(input, new() { ImageCodec = "original" }, control, new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
         Assert.False(report.IsComplete); Assert.Single(report.Items, i => i.Status == "Échec"); Assert.Single(report.Items, i => i.IsExported);
         Assert.Equal("Do not lose these bytes", await File.ReadAllTextAsync(source));
         Assert.DoesNotContain(Directory.GetFiles(output), f => Path.GetFileName(f).StartsWith(".pixseek", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(CompressionPreset.PerceptualLossless)]
+    [InlineData(CompressionPreset.Quality)]
+    [InlineData(CompressionPreset.BestCompression)]
+    public async Task AllPresets_ExportEveryFile_WhenCodecsOrDecodersFail(CompressionPreset preset)
+    {
+        var e = Environment(); await e.Db.InitializeAsync();
+        var input = Path.Combine(e.Paths.Data, "source"); var output = Path.Combine(e.Paths.Data, "output");
+        string[] names = ["image.jpg", "image.png", "image.jxl", "video.mp4", "video.mkv", "nested/raw.unknown", "nested/sidecar.xmp", "README", "empty.jpg"];
+        foreach (var name in names) await Write(input, name, name == "empty.jpg" ? "" : "Original bytes " + name);
+        using var control = new JobControl();
+        var quality = AdaptiveCompressionPolicy.PresetQuality(preset);
+        var report = await e.Service.RunAsync(input, new() { Preset = preset, ImageAutoQuality = quality, VideoAutoQuality = quality }, control,
+            new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
+        Assert.True(report.IsComplete, report.CompletionIssue);
+        Assert.Equal(names.Length, report.CopiedCount); Assert.Equal(0, report.ConvertedCount); Assert.Equal(0, report.SavedBytes);
+        Assert.Equal(names.Length, Directory.GetFiles(output, "*", SearchOption.AllDirectories).Length);
+        foreach (var name in names)
+            Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(input, name)), await File.ReadAllBytesAsync(Path.Combine(output, name)));
+        Assert.All(report.Items, item => Assert.Null(item.Error));
+    }
+
+    [Fact]
+    public async Task ExistingDirectoriesAndFiles_AreRenamedAround_WithoutLosingSources()
+    {
+        var e = Environment(); await e.Db.InitializeAsync();
+        var input = Path.Combine(e.Paths.Data, "source"); var output = Path.Combine(e.Paths.Data, "output");
+        await Write(input, "image.jpg", "Photo"); await Write(input, "image (2).jpg", "Another photo");
+        await Write(input, "nested/photo.jpg", "Nested photo"); await Write(input, "nested (2)/photo.jpg", "Other nested photo");
+        Directory.CreateDirectory(Path.Combine(output, "image.jpg"));
+        await Write(output, "nested", "Unrelated existing file");
+        using var control = new JobControl();
+        var report = await e.Service.RunAsync(input, new() { ImageCodec = "original" }, control, new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
+        Assert.True(report.IsComplete, report.CompletionIssue); Assert.Equal(4, report.CopiedCount);
+        Assert.Equal("Photo", await File.ReadAllTextAsync(Path.Combine(output, "image (3).jpg")));
+        Assert.Equal("Another photo", await File.ReadAllTextAsync(Path.Combine(output, "image (2).jpg")));
+        Assert.Equal("Unrelated existing file", await File.ReadAllTextAsync(Path.Combine(output, "nested")));
+        Assert.Equal(4, report.Items.Select(i => i.DestinationPath).Distinct().Count());
+        foreach (var item in report.Items) Assert.True(await OriginalMediaExporter.IsVerifiedAsync(item));
+    }
+
+    [Fact]
+    public async Task FinalVerification_RepairsMissingOutput_AndPersistsCorrectCounts()
+    {
+        var e = Environment(); await e.Db.InitializeAsync();
+        var input = Path.Combine(e.Paths.Data, "source"); var output = Path.Combine(e.Paths.Data, "output");
+        await Write(input, "a.jpg", "A"); await Write(input, "b.jpg", "B");
+        using var control = new JobControl(); var deleted = false;
+        var report = await e.Service.RunAsync(input, new() { ImageCodec = "original" }, control, new ImmediateProgress<WorkProgress>(p =>
+        {
+            if (p.Completed == 1 && !deleted) { deleted = true; File.Delete(Path.Combine(output, "a.jpg")); }
+        }), destinationDirectory: output);
+        Assert.True(deleted); Assert.True(report.IsComplete, report.CompletionIssue);
+        Assert.Equal(2, report.CopiedCount); Assert.Equal(0, report.SavedBytes);
+        Assert.Equal("A", await File.ReadAllTextAsync(Path.Combine(output, "a.jpg")));
+        await using var c = await e.Db.OpenAsync(); using var query = c.CreateCommand();
+        query.CommandText = "SELECT Payload FROM CompressionItem WHERE JobId=$j AND SourcePath=$s";
+        query.Parameters.AddWithValue("$j", report.JobId); query.Parameters.AddWithValue("$s", Path.Combine(input, "a.jpg"));
+        var stored = System.Text.Json.JsonSerializer.Deserialize<EncodingResult>((string)(await query.ExecuteScalarAsync())!)!;
+        Assert.Equal(report.Items.Single(i => i.SourcePath == stored.SourcePath), stored);
     }
 
     [Fact]

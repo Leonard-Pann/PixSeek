@@ -1,5 +1,7 @@
 # Releases Unix de PixSeek 0.3.1
 
+> Document historique : les changements, commandes et résultats ci-dessous concernent cette version ou campagne. Pour le fonctionnement actuel, voir [ARCHITECTURE.md](ARCHITECTURE.md), [COMPRESSION.md](COMPRESSION.md), [ANDROID.md](ANDROID.md) et [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Les artefacts générés peuvent avoir été nettoyés.
+
 ## Artefacts préparés
 
 - PixSeek-0.3.1-linux-x64.tar.gz : dossier portable, lanceur PixSeek.

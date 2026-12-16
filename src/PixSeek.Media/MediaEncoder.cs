@@ -35,7 +35,10 @@ public sealed class MediaEncoder : IMediaEncoder
     public Task<EncodingResult> EncodeAsync(EncodingRequest request, IProgress<EncodingProgress> progress, CancellationToken cancellationToken) =>
         EncodeAsync(request, progress, cancellationToken, null);
 
-    public async Task<EncodingResult> EncodeAsync(EncodingRequest request, IProgress<EncodingProgress> progress, CancellationToken ct, Func<CancellationToken, Task>? checkpoint)
+    public Task<EncodingResult> EncodeAsync(EncodingRequest request, IProgress<EncodingProgress> progress, CancellationToken ct, Func<CancellationToken, Task>? checkpoint) =>
+        EncodeAsync(request, progress, ct, checkpoint, new ExportDestinationPaths());
+
+    internal async Task<EncodingResult> EncodeAsync(EncodingRequest request, IProgress<EncodingProgress> progress, CancellationToken ct, Func<CancellationToken, Task>? checkpoint, ExportDestinationPaths destinations)
     {
         var clock = Stopwatch.StartNew();
         // Complete exports never discard metadata, even when opening legacy settings that disabled it.
@@ -66,7 +69,6 @@ public sealed class MediaEncoder : IMediaEncoder
             var final = request.DestinationIsStem ? request.DestinationPath + prepared.Command.Extension : Path.ChangeExtension(request.DestinationPath, prepared.Command.Extension);
             if (string.Equals(Path.GetFullPath(final), source.FullName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new IOException("Une sortie ne peut pas remplacer son original.");
-            if (File.Exists(final)) return await CopyOriginal("La sortie réencodée existe déjà ; export de l'original sans écrasement.");
             temp = Path.Combine(destinationDirectory, ".pixseek-" + Guid.NewGuid().ToString("N") + ".partial" + prepared.Command.Extension);
             var estimate = Math.Max(0, prepared.EstimatedSeconds - clock.Elapsed.TotalSeconds);
             progress.Report(new(.35, prepared.Reason) { Phase = "Encoding", EstimatedRemaining = TimeSpan.FromSeconds(estimate) });
@@ -105,7 +107,7 @@ public sealed class MediaEncoder : IMediaEncoder
                 return await CopyOriginal("Le réencodage ne réduit pas la taille finale ; original exporté à l'identique.");
             var outputSha256 = await OriginalMediaExporter.HashAsync(temp, ct);
             ct.ThrowIfCancellationRequested();
-            File.Move(temp, final, false);
+            final = destinations.Publish(temp, final, request.SourcePath);
             try { File.SetLastWriteTimeUtc(final, modified); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             progress.Report(new(1, verified) { Phase = "Completed", EstimatedRemaining = TimeSpan.Zero });
             return WithDecision(new(request.SourcePath, final, original, size, "Converti", verified)
@@ -125,7 +127,7 @@ public sealed class MediaEncoder : IMediaEncoder
 
         finally
         {
-            if (temp != null && File.Exists(temp)) File.Delete(temp);
+            DeleteTemporary();
             if (workspace != null && Directory.Exists(workspace))
             {
                 try { Directory.Delete(workspace, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -137,12 +139,12 @@ public sealed class MediaEncoder : IMediaEncoder
         async Task<EncodingResult> CopyOriginal(string reason)
         {
             // Release rejected candidates before copying: otherwise a large failed encode can fill the destination disk.
-            if (temp != null && File.Exists(temp)) { File.Delete(temp); temp = null; }
+            DeleteTemporary();
             if (workspace != null && Directory.Exists(workspace))
             {
                 try { Directory.Delete(workspace, true); workspace = null; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
-            var copied = await new OriginalMediaExporter().CopyAsync(request, reason, progress, ct);
+            var copied = await new OriginalMediaExporter(destinations).CopyAsync(request, reason, progress, ct);
             sourceFingerprint = Fingerprint(request.SourcePath);
             var copyPlan = new PreparedCompressionPlan
             {
@@ -152,11 +154,17 @@ public sealed class MediaEncoder : IMediaEncoder
             };
             return WithDecision(copied, copyPlan);
         }
+        void DeleteTemporary()
+        {
+            try { if (temp != null && File.Exists(temp)) File.Delete(temp); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
         EncodingResult WithDecision(EncodingResult result, PreparedCompressionPlan plan) => result with
         {
             Decision = new()
             {
-                AlgorithmVersion = AdaptiveCompressionPolicy.Version, CodecId = plan.CodecId, SourceCodecId = request.Metadata.Codec, EncoderId = plan.EncoderId,
+                AlgorithmVersion = request.MediaType == MediaType.Image && CompressionCodecs.Normalize(request.Options.ImageCodec) == "auto"
+                    ? PhotoCompressionPolicy.Version : AdaptiveCompressionPolicy.Version, CodecId = plan.CodecId, SourceCodecId = request.Metadata.Codec, EncoderId = plan.EncoderId,
                 RateControl = plan.Command.RateControl, NativeQuality = plan.Quality, Width = plan.Width, Height = plan.Height,
                 Automatic = plan.IsAutomatic, VideoCopied = plan.IsVideoCopy, Reason = plan.Reason, SourceFingerprint = sourceFingerprint,
                 CapabilitiesFingerprint = CapabilitiesFingerprint, ElapsedSeconds = clock.Elapsed.TotalSeconds, EstimatedSeconds = plan.EstimatedSeconds, Quality = plan.QualityReport

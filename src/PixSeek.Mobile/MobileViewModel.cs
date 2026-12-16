@@ -142,7 +142,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     }
     partial void OnPanelChanged(string value)
     {
-        OnPropertyChanged(nameof(AddOpen)); OnPropertyChanged(nameof(SettingsOpen)); OnPropertyChanged(nameof(PersonOpen)); OnPropertyChanged(nameof(HasPanel));
+        OnPropertyChanged(nameof(AddOpen)); OnPropertyChanged(nameof(SettingsOpen)); OnPropertyChanged(nameof(PersonOpen)); OnPropertyChanged(nameof(HasPanel)); OnPropertyChanged(nameof(CompressionOpen));
         Platform.HideKeyboard();
     }
     partial void OnMediaTypeIndexChanged(int value) => ResetResults();
@@ -284,7 +284,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     }
     [RelayCommand] private void OpenAdd() { Error = ""; Albums.Clear(); Panel = "add"; }
     [RelayCommand] private async Task OpenSettingsAsync() { await RefreshOptionsAsync(); Panel = "settings"; }
-    [RelayCommand] private void ClosePanel() { Panel = ""; }
+    [RelayCommand] private void ClosePanel() { CancelPhotoCompression(); Panel = ""; }
     [RelayCommand] private void Pause() => Library.TogglePause();
     [RelayCommand] private void DismissError() => Error = "";
     [RelayCommand] private async Task AddGalleryAsync() => await GuardAsync(async () =>
@@ -422,12 +422,19 @@ public partial class MobileViewModel : ObservableObject, IDisposable
         if (IsSelecting) { ClearSelection(); return true; }
         return false;
     }
-    public void Suspend() { Platform.StopVideo(); Library.Stop(); Platform.KeepScreenOn(false); }
+    public void Suspend()
+    {
+        foreground = false;
+        if (Platform is not IMobilePhotoExporter { IsChoosingPhotoDestination: true }) CancelPhotoCompression();
+        Platform.StopVideo(); Library.Stop(); Platform.KeepScreenOn(false);
+    }
     public async Task ResumeAsync()
     {
+        foreground = true;
         if (!_ready) return;
+        if (photoExportCompletion != null) await photoExportCompletion.Task;
         await Library.Completion;
         Library.Start();
     }
-    public void Dispose() { _lifetime.Cancel(); Library.Stop(); _viewer?.Cancel(); Platform.StopVideo(); Preview?.Dispose(); }
+    public void Dispose() { _lifetime.Cancel(); CancelPhotoCompression(); Library.Stop(); _viewer?.Cancel(); Platform.StopVideo(); Preview?.Dispose(); }
 }

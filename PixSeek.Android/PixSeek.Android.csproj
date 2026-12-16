@@ -9,10 +9,13 @@
     <ApplicationDisplayVersion>0.3.2</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64;android-arm;android-x64;android-x86</RuntimeIdentifiers>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
-    <AndroidUseAssemblyStore>true</AndroidUseAssemblyStore>
+    <!-- Keep the Mono/JNI debug path consistent with the verified Android configuration. -->
+    <AndroidUseAssemblyStore>false</AndroidUseAssemblyStore>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <PublishTrimmed>false</PublishTrimmed>
     <RunAOTCompilation>false</RunAOTCompilation>
+    <UseInterpreter>false</UseInterpreter>
+    <AndroidUseInterpreter>false</AndroidUseInterpreter>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
     <AndroidEnableSGenConcurrent>true</AndroidEnableSGenConcurrent>
     <AndroidCreatePackagePerAbi>false</AndroidCreatePackagePerAbi>
@@ -29,7 +32,17 @@
     <AndroidNativeLibrary Include="../runtimes/android/armeabi-v7a/libvec0.so" Abi="armeabi-v7a" />
     <AndroidNativeLibrary Include="../runtimes/android/x86_64/libvec0.so" Abi="x86_64" />
     <AndroidNativeLibrary Include="../runtimes/android/x86/libvec0.so" Abi="x86" />
-    <AndroidAsset Include="../artifacts/android/assets/**/*" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+    <AndroidNativeLibrary Include="../runtimes/android/arm64-v8a/libpixseekphoto.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="../runtimes/android/armeabi-v7a/libpixseekphoto.so" Abi="armeabi-v7a" />
+    <AndroidNativeLibrary Include="../runtimes/android/x86_64/libpixseekphoto.so" Abi="x86_64" />
+    <AndroidNativeLibrary Include="../runtimes/android/x86/libpixseekphoto.so" Abi="x86" />
+    <AndroidAsset Include="../artifacts/android/assets/**/*" Link="%(RecursiveDir)%(Filename)%(Extension)" Condition="'$(PhotoCompressionSmoke)' != 'true'" />
     <AndroidResource Include="../PixSeek/Assets/PixSeek.png" Link="Resources/drawable/pixseek.png" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(PhotoCompressionSmoke)' == 'true' And '$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);PHOTO_COMPRESSION_SMOKE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PhotoCompressionSmoke)' == 'true' And '$(Configuration)' == 'Debug'">
+    <AndroidAsset Include="../artifacts/photo-native/fixtures/*" Link="photo-smoke/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -1,9 +1,93 @@
 using PixSeek.Core;
+using PixSeek.Media;
 using Xunit;
 
 namespace PixSeek.Tests;
 public sealed class CompressionTests(TestEnvironment e) : IClassFixture<TestEnvironment>
 {
+    [Fact]
+    public async Task SameStem_ReencodesBothImages_WithNumberedNames_AndReservesOriginalNames()
+    {
+        var input = Path.Combine(e.Work, "collisions", "input"); var output = Path.Combine(e.Work, "collisions", "output");
+        Directory.CreateDirectory(input);
+        foreach (var ext in new[] { ".bmp", ".jpg" })
+            await e.Images.RunAsync(["-size", "120x80", "gradient:navy-orange", Path.Combine(input, "image" + ext)]);
+        await File.WriteAllTextAsync(Path.Combine(input, "image.jxl"), "Undecodable original to copy");
+        await File.WriteAllTextAsync(Path.Combine(input, "image (2).jxl"), "Another original to copy");
+        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        using var control = new JobControl();
+        var report = await service.RunAsync(input, new() { ImageCodec = "jxl", ImageNativeQuality = 0, KeepOnlySmaller = false }, control,
+            new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
+        Assert.True(report.IsComplete, report.CompletionIssue);
+        Assert.Equal(2, report.ConvertedCount); Assert.Equal(2, report.CopiedCount);
+        Assert.Equal(new[] { "image (3).jxl", "image (4).jxl" }, report.Items.Where(i => i.Status == "Converti").Select(i => Path.GetFileName(i.DestinationPath)).Order().ToArray());
+        Assert.Equal("Undecodable original to copy", await File.ReadAllTextAsync(Path.Combine(output, "image.jxl")));
+        Assert.Equal("Another original to copy", await File.ReadAllTextAsync(Path.Combine(output, "image (2).jxl")));
+        Assert.Equal(4, Directory.GetFiles(output).Length);
+        foreach (var item in report.Items) Assert.True(await OriginalMediaExporter.IsVerifiedAsync(item));
+    }
+
+    [Theory]
+    [InlineData(CompressionPreset.PerceptualLossless)]
+    [InlineData(CompressionPreset.Quality)]
+    [InlineData(CompressionPreset.BestCompression)]
+    public async Task EveryPreset_ExportsCompleteMixedFolder_WithRealNativeTools(CompressionPreset preset)
+    {
+        var input = Path.Combine(e.Work, preset.ToString(), "input"); var output = Path.Combine(e.Work, preset.ToString(), "output");
+        Directory.CreateDirectory(Path.Combine(input, "nested"));
+        foreach (var ext in new[] { ".bmp", ".png", ".jpg" })
+            await e.Images.RunAsync(["-size", "160x120", "gradient:navy-orange", Path.Combine(input, "image" + ext)]);
+        await File.WriteAllTextAsync(Path.Combine(input, "image.jxl"), "Corrupt source is still valuable");
+        await File.WriteAllTextAsync(Path.Combine(input, "image.xmp"), "Metadata sidecar");
+        await File.WriteAllTextAsync(Path.Combine(input, "nested", "unknown.media"), "Unknown camera format");
+        await e.Runner.CheckedAsync(e.Tools.PathFor("ffmpeg"), ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=128x96:rate=4", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "1", "-c:v", "libx264", "-threads", "2", "-c:a", "aac", Path.Combine(input, "nested", "video.mp4")]);
+        var sources = Directory.GetFiles(input, "*", SearchOption.AllDirectories);
+        var hashes = new Dictionary<string, string>();
+        foreach (var file in sources) hashes[file] = await OriginalMediaExporter.HashAsync(file);
+        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        using var control = new JobControl(); var quality = AdaptiveCompressionPolicy.PresetQuality(preset);
+        var report = await service.RunAsync(input, new() { Preset = preset, ImageAutoQuality = quality, VideoAutoQuality = quality }, control,
+            new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
+        Assert.True(report.IsComplete, report.CompletionIssue);
+        Assert.Equal(sources.Length, report.Items.Count);
+        Assert.Equal(sources.Length, report.ConvertedCount + report.CopiedCount);
+        Assert.Equal(sources.Length, report.Items.Select(i => i.DestinationPath).Distinct().Count());
+        Assert.Equal(sources.Length, Directory.GetFiles(output, "*", SearchOption.AllDirectories).Length);
+        Assert.True(report.ConvertedCount > 0, "At least the BMP must exercise actual compression.");
+        Assert.Equal(report.Items.Where(i => i.Status == "Converti").Sum(i => i.OriginalBytes - i.OutputBytes), report.SavedBytes);
+        foreach (var item in report.Items)
+        {
+            Assert.Null(item.Error); Assert.True(await OriginalMediaExporter.IsVerifiedAsync(item));
+            Assert.Equal(hashes[item.SourcePath], await OriginalMediaExporter.HashAsync(item.SourcePath));
+            if (item.Status == "Copié") Assert.Equal(hashes[item.SourcePath], await OriginalMediaExporter.HashAsync(item.DestinationPath!));
+        }
+    }
+
+    [Fact]
+    public async Task InvalidatedConversion_IsReplacedWithOriginal_AndSavingsAreRecomputed()
+    {
+        var input = Path.Combine(e.Work, "repair-conversion", "input"); var output = Path.Combine(e.Work, "repair-conversion", "output");
+        Directory.CreateDirectory(input);
+        await e.Images.RunAsync(["-size", "120x80", "gradient:navy-orange", Path.Combine(input, "a.bmp")]);
+        await File.WriteAllTextAsync(Path.Combine(input, "b.jpg"), "Corrupt source");
+        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        using var control = new JobControl(); var deleted = false;
+        var report = await service.RunAsync(input, new() { ImageCodec = "jxl", ImageNativeQuality = 0, KeepOnlySmaller = false }, control,
+            new ImmediateProgress<WorkProgress>(p =>
+            {
+                if (p.Completed == 1 && !deleted) { Assert.True(File.Exists(Path.Combine(output, "a.jxl"))); File.Delete(Path.Combine(output, "a.jxl")); deleted = true; }
+            }), destinationDirectory: output);
+        Assert.True(deleted); Assert.True(report.IsComplete, report.CompletionIssue);
+        Assert.Equal(0, report.ConvertedCount); Assert.Equal(2, report.CopiedCount); Assert.Equal(0, report.SavedBytes);
+        Assert.Equal(await File.ReadAllBytesAsync(Path.Combine(input, "a.bmp")), await File.ReadAllBytesAsync(Path.Combine(output, "a.bmp")));
+        await using var c = await e.Db.OpenAsync(); using var query = c.CreateCommand();
+        query.CommandText = "SELECT Status || ':' || SavedBytes FROM CompressionJob WHERE Id=$id";
+        query.Parameters.AddWithValue("$id", report.JobId);
+        Assert.Equal("Terminé:0", await query.ExecuteScalarAsync());
+    }
+
+    private sealed class ImmediateProgress<T>(Action<T> report) : IProgress<T> { public void Report(T value) => report(value); }
+
     [Theory]
     [InlineData(".png", false)]
     [InlineData(".jpg", true)]

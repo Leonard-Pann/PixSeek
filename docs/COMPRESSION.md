@@ -1,65 +1,29 @@
-# Compression : fonctionnement et garanties du prototype
+# Compression et export complet sur desktop
 
-Les originaux ne sont jamais écrasés, déplacés ou supprimés. La destination par défaut est `source/PixSeek Optimized/`, exclue des scans récursifs. Une autre destination est sélectionnable dans le panneau superposé ; les destinations personnalisées enregistrées sont également exclues des scans ultérieurs. Une destination identique à la source est refusée. Les sorties conservent les sous-dossiers, l'extension source et un suffixe de chemin SHA-256 pour éviter les collisions. Une sélection hors du dossier commun est placée sous `Sélection` dans la destination, sans chemin relatif traversant vers l'extérieur.
+La compression crée un export distinct : elle ne modifie, ne déplace ni ne supprime les sources. Pour un dossier `Photos`, la destination proposée est le dossier voisin `Photos - PixSeek Optimized`. Une destination égale à la source ou située dans celle-ci est refusée, y compris au travers de liens. L'export d'un dossier parcourt ses sous-dossiers et copie aussi les fichiers non reconnus, y compris ceux des anciens exports qui s'y trouvent ; une sélection inclut également ses fichiers compagnons reconnus. Les erreurs de lecture ou de copie ne sont pas masquées.
 
-## Panneau de compression
+Les sous-dossiers sont reproduits et les collisions résolues sans écrasement, avec un suffixe numérique si nécessaire. Une sortie convertie prend l'extension du format cible ; une copie conserve le nom et l'extension de la source. Un fichier temporaire est vérifié avant publication. Le gain affiché compare les tailles réellement exportées ; il ne représente pas de place libérée puisque les originaux restent présents.
 
-Le bouton sous la recherche et le menu contextuel ouvrent un panneau dans la fenêtre principale. Une sélection conserve uniquement les fichiers sélectionnés et masque l'entrée ; sans sélection, un dossier d'entrée est demandé. La sortie est toujours modifiable. Annuler interrompt aussi une analyse en cours, sans lancer ensuite la conversion.
+## Réglages et choix adaptatif
 
-| Mode simple | Images | Vidéos |
-|---|---|---|
-| Qualité | JPEG XL distance 0,5 ; AVIF qualité 90 | AV1 CRF 24 |
-| Équilibré | JPEG XL distance 1 ; AVIF qualité 75 | AV1 CRF 30 |
-| Meilleure compression | JPEG XL distance 3 ; AVIF qualité 45 | AV1 CRF 38 |
+L’algorithme photo Auto suit désormais [ALGO.md](ALGO.md), avec un moteur C# partagé entre desktop et Android. Les constantes, les seuils séparés et la validation finale sont détaillés dans [PHOTO_COMPRESSION_IMPLEMENTATION.md](PHOTO_COMPRESSION_IMPLEMENTATION.md). Le codec suit la priorité JXL → AVIF → HEIF/x265. Les paragraphes concernant la vidéo ci-dessous décrivent son moteur existant.
 
-Ces trois modes privilégient des compromis visuels, sans promettre une conversion sans perte. Le commutateur avancé expose le codec photo Auto/JPEG XL/AVIF/Conserver selon les capacités, un curseur qualité 1–100 et un choix sans perte JPEG XL ; côté vidéo, AV1/Conserver et un curseur distinct. Le curseur photo donne une distance JXL `max(0,1 ; 0,1 + (100 - qualité) × 0,09)` ou une qualité AVIF directe. Le curseur vidéo donne `CRF = arrondi(50 - qualité × 0,30)` (20–50). Plus le curseur est élevé, plus la fidélité est privilégiée.
+Le panneau desktop accepte un dossier ou une sélection, une destination et trois modes : Sans perte perceptible, Qualité et Meilleure compression. Pour les photos Auto, les seuils et budgets sont définis dans `PhotoCompressionPolicy.cs`. La recherche utilise SSIMULACRA2, conserve la résolution et valide séparément la profondeur, l’alpha et les métadonnées. Les anciennes valeurs 90, 65 et 35 du curseur servent à retrouver le mode enregistré.
 
-## Profils centralisés
+La vidéo conserve ses objectifs internes de fidélité dans `AdaptiveCompressionPolicy.cs`, ses mesures VMAF par fenêtres et ses encodeurs AV1, HEVC, H.264 ou VP9, y compris les backends matériels disponibles. Le planificateur vidéo peut essayer une résolution réduite dans certaines conditions en mode Meilleure compression. En mode avancé, le choix explicite d’un codec photo ou vidéo conserve ses contrôles natifs. PNG reste disponible manuellement ; le moteur photo Auto suit la priorité JXL, AVIF, HEIF/x265.
 
-| Profil | Images | Vidéos |
-|---|---|---|
-| Préserver | JPEG réversible cjxl/djxl si disponible ; sinon JPEG XL distance 0 avec vérification des pixels | Conservées, aucun AV1 avec perte |
-| Qualité élevée | JPEG XL distance 1 ; AVIF qualité 75 si choisi | AV1 CRF 30, SVT preset 8, résolution/framerate conservés |
-| Maximum | JPEG XL distance 3 ; AVIF qualité 45 si choisi | AV1 CRF 38, SVT preset 8, dimensions conservées |
+Pour une vidéo, le moteur peut copier le flux vidéo et optimiser l'audio ou réencoder la vidéo. Certaines pistes audio admissibles sont converties en Opus ; les autres sont copiées, notamment lorsque la disposition ou des extensions doivent être préservées. Les flux sont mappés explicitement dans un conteneur MKV ; sous-titres, pièces jointes, dispositions et métadonnées sont soumis aux contrôles de conservation. Une métrique sur des fenêtres n'est pas une garantie de qualité sur chaque image ou de fidélité audio subjective.
 
-Les paramètres sont des choix initiaux, pas une équivalence universelle de qualité. L'effort JPEG XL (7 par défaut, 1–9) contrôle le coût d'encodage, distinct de la distance. Le mode AVIF lossless est refusé car cette voie n'est pas validée. Les vidéos déjà AV1, images JXL/AVIF, images animées/multipages et vidéos HDR sont conservées. Aucun downscale silencieux.
+## Vérification et repli
 
-Le moteur conserve ses profils centralisés ci-dessus, dont Préserver pour les appels métier et tests. Le panneau présente les trois modes simples ci-dessus ; le sans perte image est un réglage avancé. Les pistes audio/sous-titres sont copiées, le conteneur vidéo est MKV, le pixel format est yuv420p10le, l'effort JXL est 7, la vitesse SVT 8 et la concurrence est fixée à un encodage.
+La préservation des métadonnées est imposée à l'export, même si d'anciens paramètres demandent leur suppression. ExifTool et FFprobe participent à l'inventaire et à la vérification des informations selon le type de média ; les sorties, pistes et données auxiliaires sont contrôlées par `CompressionVerificationService` et `PhotoMetadataService`. Les chemins non pris en charge ou dont la conservation ne peut être vérifiée conduisent à une copie de l'original. Les cas HDR, images animées ou multipages, fichiers illisibles, outils absents, échec de conversion ou de vérification et absence de gain lorsque l'option correspondante est active peuvent notamment déclencher ce repli. La copie est vérifiée par SHA-256 ; une erreur de copie produit un échec, pas un succès fictif.
 
-## Commandes représentatives
+Les statuts `Converti` et `Copié` représentent des exports réussis. Une source modifiée, un nouvel élément détecté pendant un export de dossier, ou un fichier non exporté rend le bilan incomplet. Les fichiers associés reconnus, par exemple XMP, AAE ou sous-titres externes, sont eux aussi exportés. La vérification réduit les risques de perte de données mais ne remplace pas un contrôle sur les formats rares et les fichiers importants.
 
-L'application construit `ProcessStartInfo.ArgumentList` sans shell. Ces lignes sont des exemples lisibles des commandes du moteur.
+## Progression, annulation et reprise
 
-```text
-cjxl photo.jpg sortie.partial.jxl -d 0 -e 7 --lossless_jpeg=1
-djxl sortie.partial.jxl reconstruction.jpg
-magick photo.png -define jxl:distance=0 -define jxl:effort=7 JXL:sortie.partial.jxl
-magick photo.jpg -define jxl:distance=1 -define jxl:effort=7 JXL:sortie.partial.jxl
-magick photo.png -quality 75 -define heic:speed=4 AVIF:sortie.partial.avif
-ffmpeg -nostdin -hide_banner -v error -n -i source.mp4 -map 0 -map_metadata 0 -map_chapters 0 -c copy -c:v libsvtav1 -crf 30 -pix_fmt yuv420p10le -preset 8 -svtav1-params lp=4 -progress pipe:1 -nostats -f matroska sortie.partial.mkv
-```
+La progression vidéo exploite les informations de FFmpeg ; les traitements image n'exposent pas nécessairement de progression interne. La pause prend effet entre les fichiers et l'annulation arrête les processus enfants et nettoie les temporaires. Les travaux et résultats sont enregistrés dans SQLite, sans nouveau rapport JSON dans la destination.
 
-Si SVT-AV1 est absent mais libaom-av1 présent : `-cpu-used`, `-b:v 0`, `-row-mt 1`, quatre threads. Si aucun n'est présent, le fichier est ignoré avec une raison explicite. La configuration Windows fournie dispose de SVT-AV1 et libaom-av1. Les formats JXL/AVIF sont activés après vérification de `magick identify -list format` ; la présence de `magick` seule ne suffit pas.
+Relancer une opération interrompue avec la même source, destination, sélection et les mêmes options permet de reprendre les éléments validés. Avant leur réutilisation, les empreintes SHA-256 de la source et de la sortie sont à nouveau contrôlées. Les résultats anciens sans correspondance ne sont pas écrasés.
 
-## Vérification
-
-- Toutes les images : existence, taille non nulle, décodage complet, dimensions, frames, présence d'alpha si la source en a.
-- Images lossless : comparaison des signatures ImageMagick des pixels décodés. Une simple égalité de dimensions ne suffit pas.
-- JPEG réversible : décodage djxl en JPEG puis **égalité SHA-256 du fichier source reconstruit**. Ce mécanisme est distinct d'un réencodage sans perte des pixels.
-- Métadonnées demandées : date EXIF de prise de vue si présente et profil ICC vérifiés ; les autres métadonnées sont conservées au mieux par l'encodeur, sans promesse exhaustive.
-- Vidéos : sortie AV1, résolution, durée à ± max(500 ms, 1 %), nombres de pistes audio/sous-titres et total de streams ; décodage intégral FFmpeg avec `-xerror`. Les pistes sont copiées sans réencodage par défaut. Une incompatibilité de piste fait échouer le fichier et ne supprime rien.
-- La source est à nouveau contrôlée (taille/date) avant validation, pour refuser un résultat calculé pendant sa modification.
-- Le nom définitif n'est utilisé qu'après validation. `File.Move(..., overwrite:false)` protège les sorties existantes.
-- Si la sortie n'est pas plus petite, elle est supprimée et classée « Aucun gain » par défaut. Le bilan final compte alors la taille de l'original ; le gain reste zéro.
-
-L'analyse donne un nombre et une taille réels par format. Aucune estimation de gain précise n'est inventée. Le taux de compression dépend du contenu et des paramètres ; il n'est connu qu'après encodage.
-
-## Progression et reprise
-
-FFmpeg donne une progression dans le fichier grâce à `out_time_us`. Les conversions image n'offrent pas de pourcentage interne fiable ; l'UI avance à la fin des fichiers. Le temps écoulé et les tailles réellement obtenues sont utilisés. Aucun temps restant artificiel n'est calculé. La pause prend effet entre fichiers. L'annulation termine l'arbre de processus et nettoie la sortie temporaire.
-
-Les éléments terminés sont persistés en SQLite. Une relance avec le même dossier, la même destination, la même sélection et les mêmes options retrouve un job interrompu. Si une sortie existe sans journal correspondant, elle est conservée et ignorée. Le rapport `rapport-<job>.json` contient sources, sorties, tailles, statuts, vérifications et erreurs. Il ne faut pas sommer la taille du dossier source et celle de la destination pour mesurer le gain : le prototype conserve délibérément les deux exemplaires.
-
-## Licences
-
-Les outils Windows Gyan sont GPLv3, pas LGPL. Les commandes complètes de compilation figurent dans leur README embarqué. Voir `THIRD_PARTY_NOTICES.md`, `DEPENDENCIES.md` et les licences avant redistribution publique.
+Pour les limites de validation, voir [TESTING.md](TESTING.md) et [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Le [rapport du 4 décembre](rapport-best-compression-2026-12-04.md) est une étude historique et une proposition, pas une spécification de l'algorithme actuel. Les licences et obligations des outils sont décrites dans [DEPENDENCIES.md](../DEPENDENCIES.md) et [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).

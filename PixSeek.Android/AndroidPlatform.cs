@@ -31,15 +31,15 @@ namespace PixSeek.Android;
 
 public sealed class AndroidPaths(Context context) : IPlatformPaths
 {
-    public string Data => context.FilesDir!.AbsolutePath;
-    public string Cache => context.CacheDir!.AbsolutePath;
+    public string Data { get; } = context.FilesDir!.AbsolutePath;
+    public string Cache { get; } = context.CacheDir!.AbsolutePath;
     public string Models => Path.Combine(Data, "models");
     public string Logs => Path.Combine(Data, "logs");
-    public string Native => context.ApplicationInfo!.NativeLibraryDir!;
+    public string Native { get; } = context.ApplicationInfo!.NativeLibraryDir!;
 }
 
 /// <summary>No filesystem coercion for content://. All originals remain under Android's read grants.</summary>
-public sealed class AndroidPlatform : IMobilePlatform, IMobileBootstrap
+public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
 {
     private readonly MainActivity _activity;
     private readonly ContentResolver _resolver;
@@ -57,9 +57,12 @@ public sealed class AndroidPlatform : IMobilePlatform, IMobileBootstrap
     }
     public async Task PrepareAsync(IProgress<string> progress, CancellationToken ct)
     {
+        var assets = _activity.Assets!;
         await Task.Run(async () =>
         {
-            using var manifest = _activity.Assets!.Open("asset-index.json");
+            var manifestPath = Path.Combine(Paths.Cache, "asset-index.json");
+            AndroidAssetCopy.Copy(assets, "asset-index.json", manifestPath);
+            using var manifest = File.OpenRead(manifestPath);
             var files = (await JsonSerializer.DeserializeAsync<List<BundleAsset>>(manifest, cancellationToken: ct))!;
             long copied = 0;
             foreach (var asset in files)
@@ -68,10 +71,9 @@ public sealed class AndroidPlatform : IMobilePlatform, IMobileBootstrap
                 var destination = Path.GetFullPath(Path.Combine(Paths.Data, asset.Path.Replace('/', Path.DirectorySeparatorChar)));
                 if (!destination.StartsWith(Paths.Data + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidDataException("Invalid bundled asset path.");
                 if (File.Exists(destination) && new FileInfo(destination).Length == asset.Size) continue;
-                using var input = _activity.Assets!.Open(asset.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 var temporary = destination + ".partial";
-                await using (var output = File.Create(temporary)) await input.CopyToAsync(output, ct);
+                AndroidAssetCopy.Copy(assets, asset.Path, temporary);
                 await using (var verify = File.OpenRead(temporary))
                     if (verify.Length != asset.Size || !Convert.ToHexString(await SHA256.HashDataAsync(verify, ct)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Corrupt bundled asset: " + asset.Path);
@@ -117,7 +119,7 @@ public sealed class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             if (data.Data != null) uris.Add(data.Data.ToString()!);
             foreach (var uri in uris.Distinct())
             {
-                try { _resolver.TakePersistableUriPermission(AUri.Parse(uri)!, ActivityFlags.GrantReadUriPermission); }
+                try { _resolver.TakePersistableUriPermission(AUri.Parse(uri)!, data.Flags & (ActivityFlags.GrantReadUriPermission | ActivityFlags.GrantWriteUriPermission)); }
                 catch (Java.Lang.SecurityException) { /* Some reference-only picker providers grant access for this session. */ }
             }
         }

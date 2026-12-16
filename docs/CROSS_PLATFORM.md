@@ -7,7 +7,8 @@
 | osx-arm64 | Bundle Release compilé depuis Windows ; dépendances Mach-O ARM64 et modèles vérifiés | Non exécuté sur Mac |
 | osx-x64 | Bundle Release compilé depuis Windows ; dépendances Mach-O x64 et modèles vérifiés | Non exécuté sur Mac |
 | win-arm64 / linux-arm64 | Architecture prévue, sans release validée | Non exécuté |
-| Android / iOS | Hors périmètre, adaptateurs natifs nécessaires | Non développé |
+| Android | Projet et publication APK présents ; voir [ANDROID.md](ANDROID.md) | Essais documentés limités ; appareil physique à vérifier |
+| iOS | Aucun projet opérationnel documenté | Non validé |
 
 Les commandes exactes, prérequis système et résultats sont dans [UNIX_RELEASES_0.3.1.md](UNIX_RELEASES_0.3.1.md).
 
@@ -25,7 +26,7 @@ Les natifs ImageMagick, libjxl et FFmpeg proviennent de conda-forge. Le SDK LibV
 
 Les chemins sont relatifs à AppContext.BaseDirectory ; le lanceur détermine son dossier sans dépendre du répertoire courant. Les outils média ont leur propre environnement de chargement. Sur Linux, les bibliothèques graphiques de l'hôte sont prioritaires pour éviter une substitution GTK/GL par une version de repli.
 
-Les données personnelles restent dans les emplacements utilisateur : LOCALAPPDATA/PixSeek, XDG_DATA_HOME/PixSeek ou ~/.local/share/PixSeek, et ~/Library/Application Support/PixSeek. Les modèles par défaut sont livrés dans l'application. Le téléchargement/suppression des modèles optionnels requiert actuellement un dossier applicatif accessible en écriture, comme indiqué dans README.
+Sur desktop, les données personnelles restent dans les emplacements utilisateur : LOCALAPPDATA/PixSeek, XDG_DATA_HOME/PixSeek ou ~/.local/share/PixSeek, et ~/Library/Application Support/PixSeek. Les modèles par défaut sont livrés dans l'application. Le téléchargement/suppression des modèles optionnels requiert actuellement un dossier applicatif accessible en écriture, comme indiqué dans README.
 
 Les archives .tar.gz conservent les permissions exécutables et dédupliquent les copies identiques par liens physiques. La publication ne contient aucun PDB/DBG/MDB, binaire Windows ou SDK de compilation. Les manifests JSON et configurations XML utiles au runtime sont conservés.
 

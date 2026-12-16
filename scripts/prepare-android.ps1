@@ -35,6 +35,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "sqlite-vec build failed: $($entry[0])" }
     }
     $assets = (New-Item -ItemType Directory -Path artifacts/android/assets/models -Force).FullName
+    & "$PSScriptRoot/prepare-photo-native.ps1" -Ndk $ndk
     if (!$SkipModelGeneration) {
         & "$PSScriptRoot/install-model.ps1"
         dotnet run --project build/PixSeek.Build.csproj -c Release -- $repo (Join-Path $root model-assets.txt)

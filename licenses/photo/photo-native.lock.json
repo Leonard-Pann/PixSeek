@@ -1,0 +1,17 @@
+{
+  "version": "0.11.2",
+  "repository": "https://github.com/libjxl/libjxl.git",
+  "commit": "332feb17d17311c748445f7ee75c4fb55cc38530",
+  "submodules": {
+    "brotli": "36533a866ed1ca4b75cf049f4521e4ec5fe24727",
+    "highway": "457c891775a7397bdb0376bb1031e6e027af1c48",
+    "libjpeg-turbo": "8ecba3647edb6dd940463fedf38ca33a8e2a73d1",
+    "libpng": "872555f4ba910252783af1507f9e7fe1653be252",
+    "skcms": "b2e692629c1fb19342517d7fb61f1cf83d075492",
+    "zlib": "51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf"
+  },
+  "abi": 1,
+  "effort": 5,
+  "maxPixels64": 32000000,
+  "maxPixels32": 16000000
+}

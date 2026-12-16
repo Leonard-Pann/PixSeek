@@ -1,5 +1,7 @@
 # Dépendances et reproductibilité
 
+Compression photo : voir `docs/PHOTO_COMPRESSION_IMPLEMENTATION.md`. Les sources natives Android sont épinglées dans `tools/binaries/photo-native.lock.json` et compilées par `scripts/prepare-photo-native.ps1` (NDK r30, CMake, Ninja, Git). Sous Linux, la préparation inclut SSIMULACRA2, ExifTool et Perl embarqué ; elle conserve leurs licences et vérifie les empreintes des archives.
+
 Les versions NuGet directes sont centralisées dans `Directory.Packages.props`. Le projet conserve Avalonia 12.1.1 stable présent au démarrage. .NET 10 est la cible ; SDK utilisé ici : 10.0.402, runtime 10.0.13.
 
 ## Windows x64

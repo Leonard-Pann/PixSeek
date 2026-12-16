@@ -1,18 +1,17 @@
 # Architecture
 
-Le projet Avalonia existant est conservé. La solution desktop contient l'UI, le lanceur, quatre bibliothèques et les tests. Aucune bibliothèque métier ne dépend d'Avalonia. DI et logging sont configurés dans `PixSeek/Services/AppServices.cs`.
+Le projet Avalonia existant est conservé. La solution desktop contient l'UI, le lanceur, les bibliothèques métier et les tests. Android possède son propre point d'entrée et une interface mobile partagée. Les couches Core, Infrastructure, Media et Inference ne dépendent pas d'Avalonia ; l'interface mobile utilise Avalonia. DI et logging sont configurés dans `PixSeek/Services/AppServices.cs`.
 
 ```mermaid
 flowchart LR
-  UI[Avalonia / ViewModels] --> AI[PixSeek.AI]
-  UI --> Media[PixSeek.Media]
-  UI --> DB[PixSeek.Infrastructure]
-  AI --> Media
-  AI --> DB
-  Media --> DB
+  Desktop[PixSeek / Desktop] --> AI[PixSeek.AI]
+  Android[PixSeek.Android] --> Mobile[PixSeek.Mobile]
+  Mobile --> Inference[PixSeek.Inference]
+  AI --> Inference
+  AI --> Media[PixSeek.Media]
+  Media --> DB[PixSeek.Infrastructure]
+  Inference --> DB
   DB --> Core[PixSeek.Core]
-  AI --> Core
-  Media --> Core
 ```
 
 ## Contrats
@@ -23,9 +22,9 @@ flowchart LR
 - `IPlatformPaths` : stockage applicatif et répertoire natif par RID.
 - `IExecutionProviderFactory` : options de sessions ONNX ; CPU implémenté et toujours disponible si les bibliothèques natives sont compatibles.
 
-`LibraryDatabase` centralise ici schéma et accès aux données dans `<données>/pixseek.db`. SQLite est ouvert par opération, poolé, avec clés étrangères, WAL et délai de verrouillage. `SchemaMigration` contient les migrations versionnées 1 et 2. La migration 2 répare les colonnes de filtrage des anciennes bases PixSeek depuis les fiches JSON. Les colonnes structurées servent aux filtres/index et `Payload` à la sérialisation des propriétés complémentaires. `MediaEmbedding` conserve le vecteur BLOB et son lien au média/frame. `MediaVector` contient les mêmes vecteurs dans sqlite-vec ; une transaction garantit la cohérence lors du remplacement.
+`LibraryDatabase` centralise ici schéma et accès aux données dans `<données>/pixseek.db`. SQLite est ouvert par opération, poolé, avec clés étrangères, WAL et délai de verrouillage. `LibraryDatabase` applique des migrations versionnées, notamment 1, 2 et 4 ; le stockage des personnes possède aussi ses propres tables et migrations. La migration 2 répare les colonnes de filtrage des anciennes bases PixSeek depuis les fiches JSON. Les colonnes structurées servent aux filtres/index et `Payload` à la sérialisation des propriétés complémentaires. `MediaEmbedding` conserve le vecteur BLOB et son lien au média/frame. `MediaVector` contient les mêmes vecteurs dans sqlite-vec ; une transaction garantit la cohérence lors du remplacement.
 
-Les poids ne dépendent pas des données utilisateur : `PlatformPaths.Models` désigne exclusivement `<exécutable>/models`. Le build desktop prépare XLM-R/ViT-B/32 et YuNet/SFace via `build/ModelAssets.targets`, à partir des manifestes épinglés. La tâche de build est un petit projet SDK sans paquet externe. Les fichiers valides sont réutilisés, les téléchargements utilisent un fichier temporaire et une validation taille/SHA-256 avant renommage ; seuls les actifs des manifestes sont copiés dans la sortie. SigLIP2 est préparé en plus pour les tests, mais reste optionnel dans l'application publiée.
+Sur desktop, les poids ne dépendent pas des données utilisateur : `PlatformPaths.Models` désigne exclusivement `<exécutable>/models`. Le build desktop prépare XLM-R/ViT-B/32 et YuNet/SFace via `build/ModelAssets.targets`, à partir des manifestes épinglés. La tâche de build est un petit projet SDK sans paquet externe. Les fichiers valides sont réutilisés, les téléchargements utilisent un fichier temporaire et une validation taille/SHA-256 avant renommage ; seuls les actifs des manifestes sont copiés dans la sortie. SigLIP2 est préparé en plus pour les tests, mais reste optionnel dans l'application publiée.
 
 La version de l'index comprend la révision du modèle et celle du prétraitement. Le changement de modèle/dimension détruit l'ancien index et invalide les versions des médias. Le modèle sélectionné produit 512 dimensions, l'implémentation SQL reçoit cette dimension du manifeste, elle ne la suppose pas pour toutes les familles.
 
@@ -65,9 +64,9 @@ L'export d'un dossier parcourt tous ses sous-dossiers et ne masque pas les erreu
 
 Toutes les pistes sont mappées explicitement, avec leurs langues, titres et dispositions. Les pistes audio non réencodées, sous-titres et pochettes sont comparés par empreintes de paquets ; les pièces jointes par empreinte de leurs données. La reprise et le contrôle final vérifient les SHA-256 persistés, même si taille et date n'ont pas changé. Les états `Converti` et `Copié` sont des exports réussis ; un échec de copie, une source modifiée ou de nouveaux médias pendant le travail produisent un bilan `Incomplet`, jamais un succès permettant de considérer la source comme entièrement exportée.
 
-## Mobile futur
+## Android
 
-Réutiliser Core et les contrats, remplacer les implémentations de chemins, base, sélection, lecture et traitement natif. Ne pas copier les processus FFmpeg/ImageMagick desktop sur Android/iOS. Les ViewModels actuels sont desktop et leur navigation devra être adaptée.
+`PixSeek.Android` et `PixSeek.Mobile` utilisent les contrats et une partie des couches partagées, avec leurs propres ViewModels et adaptateurs Android pour les URI, chemins, miniatures, lecture vidéo et tenseurs image. `MobileLibrary` indexe les médias et les visages avec des workers distincts pendant que l'application est active. Les modèles mobiles sont fournis en assets ; le pipeline de compression desktop n'est pas exposé sur mobile. Voir [ANDROID.md](ANDROID.md).
 
 ## Recherche, modèles et surveillance (0.2.0)
 

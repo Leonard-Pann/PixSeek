@@ -49,6 +49,11 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
         "IPTCDigest", "CurrentIPTCDigest", "ImageDataHash", "ImageSize", "Megapixels",
         "ImageBitDepth", "BitDepth", "ColorType", "Filter", "Interlace", "JPEGProcess", "EncodingProcess", "ColorComponents"
     };
+    // Container colour descriptors travel through the pixel encoder/ICC, not descriptive EXIF/XMP.
+    private static readonly HashSet<string> PngEncodingTags = new(StringComparer.OrdinalIgnoreCase)
+    { "WhitePointX", "WhitePointY", "RedX", "RedY", "GreenX", "GreenY", "BlueX", "BlueY", "Gamma", "SRGBRendering", "BackgroundColor" };
+    private static bool IsDerivedTag(string key) => DerivedTags.Contains(TagName(key)) ||
+        (key.StartsWith("PNG:", StringComparison.OrdinalIgnoreCase) && PngEncodingTags.Contains(TagName(key)));
 
     public bool Available => File.Exists(tools.PathFor("exiftool"));
 
@@ -92,7 +97,7 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
             if (p.Name == "SourceFile") continue;
             var text = p.Value.ValueKind is JsonValueKind.String ? p.Value.GetString() ?? "" : p.Value.GetRawText();
             if (p.Name is "ExifTool:Warning" or "ExifTool:Error") { issue = text; continue; }
-            if (!values.TryAdd(p.Name, text) && IsDescriptiveTag(p.Name) && !DerivedTags.Contains(TagName(p.Name)))
+            if (!values.TryAdd(p.Name, text) && IsDescriptiveTag(p.Name) && !IsDerivedTag(p.Name))
                 issue = "Métadonnée répétée sans identité distincte : " + p.Name;
             if (p.Name == "IFD0:Orientation" && int.TryParse(text, out var value) && value is >= 1 and <= 8) orientation = value;
         }
@@ -113,7 +118,7 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
         return null;
     }
 
-    public async Task ApplyAsync(EncodingRequest request, CompressionPlan plan, CancellationToken ct = default)
+    public async Task ApplyAsync(EncodingRequest request, CompressionPlan plan, CancellationToken ct = default, PhotoMetadataSnapshot? sourceSnapshot = null)
     {
         if (request.MediaType != MediaType.Image || plan.Reversible) return;
         if (!request.Options.KeepMetadata)
@@ -124,7 +129,7 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
             return;
         }
 
-        var source = await ReadAsync(request.SourcePath, ct);
+        var source = sourceSnapshot ?? await ReadAsync(request.SourcePath, ct);
         var codec = string.IsNullOrEmpty(plan.CodecId) ? Path.GetExtension(request.DestinationPath).TrimStart('.') : plan.CodecId;
         if (PreservationIssue(source, codec) is { } issue) throw new InvalidDataException(issue);
         if (!Available) return; // Metadata-free source, checked above; ICC travels through the pixel encoder.
@@ -171,16 +176,16 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
         }
     }
 
-    public async Task VerifyAsync(EncodingRequest request, CompressionPlan plan, CancellationToken ct = default)
+    public async Task VerifyAsync(EncodingRequest request, CompressionPlan plan, CancellationToken ct = default, PhotoMetadataSnapshot? sourceSnapshot = null)
     {
         var result = await ReadAsync(request.DestinationPath, ct);
         if (!request.Options.KeepMetadata)
         {
-            if (result.Values.Any(p => IsDescriptiveTag(p.Key) && !DerivedTags.Contains(TagName(p.Key))))
+            if (result.Values.Any(p => IsDescriptiveTag(p.Key) && !IsDerivedTag(p.Key)))
                 throw new InvalidDataException("La sortie contient encore des métadonnées descriptives.");
             return;
         }
-        var source = await ReadAsync(request.SourcePath, ct);
+        var source = sourceSnapshot ?? await ReadAsync(request.SourcePath, ct);
         var codec = string.IsNullOrEmpty(plan.CodecId) ? Path.GetExtension(request.DestinationPath).TrimStart('.') : plan.CodecId;
         ValidateSnapshot(source, result, codec, plan.NormalizesOrientation);
         if (!string.IsNullOrEmpty(source.IccHash) && !string.Equals(source.IccHash, result.IccHash, StringComparison.Ordinal))
@@ -193,7 +198,7 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
         if (!result.Complete) throw new InvalidDataException(result.Issue ?? "L'inventaire des métadonnées de sortie est incomplet.");
         foreach (var (key, value) in source.Values)
         {
-            if (!IsDescriptiveTag(key) || DerivedTags.Contains(TagName(key))) continue;
+            if (!IsDescriptiveTag(key) || IsDerivedTag(key)) continue;
             var target = key;
             if (key.StartsWith("IPTC:", StringComparison.OrdinalIgnoreCase) && !codecId.Equals("png", StringComparison.OrdinalIgnoreCase))
             {

@@ -34,8 +34,11 @@
                 <StackPanel IsVisible="{Binding ImageBackendVisible}" Spacing="6"><TextBlock Text="{loc:T EncodingBackend}" /><ComboBox x:Name="ImageEncoderChoice" ItemsSource="{Binding ImageEncoders}" SelectedItem="{Binding SelectedImageEncoder, Mode=TwoWay}" HorizontalAlignment="Stretch"><ComboBox.ItemTemplate><DataTemplate x:DataType="core:EncoderDescriptor"><StackPanel><TextBlock Text="{Binding Id}" /><TextBlock Text="{Binding UnavailableReason}" Classes="subtitle" FontSize="11" TextWrapping="Wrap" /></StackPanel></DataTemplate></ComboBox.ItemTemplate></ComboBox></StackPanel>
                 <TextBlock Text="{Binding ImageCodecStatus}" Classes="subtitle" FontSize="12" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{loc:T EncodingQuality}" /><TextBlock Grid.Column="1" Text="{Binding ImageQualityLabel}" Classes="subtitle" /></Grid>
-                <Slider x:Name="ImageQualitySlider" Value="{Binding ImageQuality, Mode=TwoWay}" Minimum="{Binding ImageQualityMinimum}" Maximum="{Binding ImageQualityMaximum}" TickFrequency="{Binding ImageQualityStep}" SmallChange="{Binding ImageQualityStep}" IsSnapToTickEnabled="True" IsEnabled="{Binding ImageQualityEnabled}" />
-                <Grid ColumnDefinitions="*,Auto"><TextBlock Text="{Binding ImageQualityLeft}" Classes="subtitle" FontSize="11" /><TextBlock Grid.Column="1" Text="{Binding ImageQualityRight}" Classes="subtitle" FontSize="11" /></Grid>
+                <ComboBox x:Name="AutomaticPhotoMode" SelectedIndex="{Binding AutomaticPhotoModeIndex, Mode=TwoWay}" IsVisible="{Binding AutomaticPhotoModeVisible}">
+                  <ComboBoxItem Content="{loc:T PerceptualLossless}" /><ComboBoxItem Content="{loc:T Quality}" /><ComboBoxItem Content="{loc:T BestCompression}" />
+                </ComboBox>
+                <Slider x:Name="ImageQualitySlider" IsVisible="{Binding !AutomaticPhotoModeVisible}" Value="{Binding ImageQuality, Mode=TwoWay}" Minimum="{Binding ImageQualityMinimum}" Maximum="{Binding ImageQualityMaximum}" TickFrequency="{Binding ImageQualityStep}" SmallChange="{Binding ImageQualityStep}" IsSnapToTickEnabled="True" IsEnabled="{Binding ImageQualityEnabled}" />
+                <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding !AutomaticPhotoModeVisible}"><TextBlock Text="{Binding ImageQualityLeft}" Classes="subtitle" FontSize="11" /><TextBlock Grid.Column="1" Text="{Binding ImageQualityRight}" Classes="subtitle" FontSize="11" /></Grid>
                 <TextBlock Text="{Binding ImageContainerHint}" Classes="subtitle" FontSize="12" TextWrapping="Wrap" />
               </StackPanel>
             </Border>

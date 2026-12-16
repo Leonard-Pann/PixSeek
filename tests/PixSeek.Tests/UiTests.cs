@@ -230,9 +230,9 @@ public sealed partial class UiTests
         Assert.Equal("auto", vm.Optimizer.ImageCodec);
         Assert.Equal("auto", vm.Optimizer.VideoCodec);
         window.UpdateLayout();
-        dialog.FindControl<Slider>("ImageQualitySlider")!.Value = 95;
+        dialog.FindControl<ComboBox>("AutomaticPhotoMode")!.SelectedIndex = 0;
         dialog.FindControl<Slider>("VideoQualitySlider")!.Value = 86;
-        Assert.Equal(95, vm.Optimizer.CurrentOptions.ImageAutoQuality);
+        Assert.Equal(90, vm.Optimizer.CurrentOptions.ImageAutoQuality);
         Assert.Equal(86, vm.Optimizer.CurrentOptions.VideoAutoQuality);
         vm.Optimizer.ImageCodec = "jxl";
         vm.Optimizer.ImageQuality = .5;

@@ -13,7 +13,7 @@ namespace PixSeek.Tests;
 public sealed class MobileUiTests(TestEnvironment e) : IClassFixture<TestEnvironment>
 {
     [AvaloniaFact]
-    public async Task PhoneLayout_IsVirtualized_HasNoCompression_AndOffersNativeImportChoices()
+    public async Task PhoneLayout_IsVirtualized_HidesUnsupportedCompression_AndOffersNativeImportChoices()
     {
         Application.Current!.Styles.Add(new MobileTheme());
         var platform = new TestMobilePlatform(e);
@@ -33,7 +33,8 @@ public sealed class MobileUiTests(TestEnvironment e) : IClassFixture<TestEnviron
         var list = shell.FindControl<ListBox>("Gallery")!;
         Assert.InRange(list.GetRealizedContainers().Count(), 1, model.Rows.Count - 1);
         Assert.All(model.Rows.SelectMany(r => r.Cells), c => Assert.InRange(c.Width, 100, 150));
-        Assert.DoesNotContain(shell.GetVisualDescendants().OfType<Button>(), b => b.Content?.ToString()?.Contains("Compress", StringComparison.OrdinalIgnoreCase) == true);
+        Assert.False(model.PhotoCompressionSupported);
+        Assert.DoesNotContain(shell.GetVisualDescendants().OfType<Button>(), b => b.IsVisible && b.Command == model.OpenPhotoCompressionCommand);
         model.OpenAddCommand.Execute(null); window.UpdateLayout();
         foreach (var key in new[] { "DeviceGallery", "DeviceAlbums", "PickMedia", "BrowseFolder" })
             Assert.Contains(shell.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == model.Text[key]);
@@ -52,8 +53,41 @@ public sealed class MobileUiTests(TestEnvironment e) : IClassFixture<TestEnviron
         using var bitmap = window.CaptureRenderedFrame();
         Assert.NotNull(bitmap); Directory.CreateDirectory(Path.GetDirectoryName(path)!); bitmap.Save(path, PngBitmapEncoderOptions.Default);
     }
-    private sealed class TestMobilePlatform(TestEnvironment e) : IMobilePlatform
+    [AvaloniaFact]
+    public async Task PhotoExportUsesSelectedPhotosAndSurvivesItsOwnDestinationPicker()
     {
+        var platform = new TestMobilePlatform(e, true);
+        using var model = new MobileViewModel(platform);
+        await model.InitializeAsync(); model.Library.Stop(); await model.Library.Completion;
+        var folder = await model.Database.AddContentSourceAsync("pixseek://photo-export", "Export", true);
+        await model.Database.SaveMediaAsync(new() { LibraryFolderId = folder.Id, FullPath = "content://photo-export/photo.png", DisplayName = "photo.png", MediaType = MediaType.Image });
+        await model.Database.SaveMediaAsync(new() { LibraryFolderId = folder.Id, FullPath = "content://photo-export/video.mp4", DisplayName = "video.mp4", MediaType = MediaType.Video });
+        await model.RefreshAsync();
+        foreach (var cell in model.Rows.SelectMany(r => r.Cells).Where(c => c.Media.FullPath.StartsWith("content://photo-export/"))) cell.Select(cell);
+        model.OpenPhotoCompressionCommand.Execute(null); model.PhotoModeIndex = 2;
+        Assert.True(model.CompressionOpen);
+        platform.Choosing = () => model.Suspend();
+        await model.StartPhotoCompressionCommand.ExecuteAsync(null);
+        Assert.Single(platform.Exported!); Assert.Equal(MediaType.Image, platform.Exported![0].MediaType);
+        Assert.Equal(CompressionPreset.BestCompression, platform.ExportedMode);
+        Assert.False(model.IsCompressingPhotos); Assert.Equal(100, model.PhotoExportProgress);
+        await model.ResumeAsync(); model.Library.Stop(); await model.Library.Completion;
+    }
+    private sealed class TestMobilePlatform(TestEnvironment e, bool compression = false) : IMobilePlatform, IMobilePhotoExporter
+    {
+        public bool PhotoCompressionAvailable => compression;
+        public bool IsChoosingPhotoDestination { get; private set; }
+        public Action? Choosing { get; set; }
+        public IReadOnlyList<MediaFile>? Exported { get; private set; }
+        public CompressionPreset ExportedMode { get; private set; }
+        public async Task<MobilePhotoExportSummary?> ExportPhotosAsync(IReadOnlyList<MediaFile> photos, CompressionPreset mode, IProgress<EncodingProgress> progress, CancellationToken ct)
+        {
+            IsChoosingPhotoDestination = true;
+            try { Choosing?.Invoke(); await Task.Yield(); ct.ThrowIfCancellationRequested(); }
+            finally { IsChoosingPhotoDestination = false; }
+            Exported = photos; ExportedMode = mode;
+            return new(photos.Select(p => new MobilePhotoExportItem(p.FileName, "content://export/" + p.Id, 100000, 50000, true, "verified")).ToArray());
+        }
         public IPlatformPaths Paths { get; } = new FaceEngineTests.FacePaths(e.Paths, Path.Combine(e.Root, "artifacts", "android", "assets", "models"));
         public Task<IReadOnlyList<DeviceAlbum>> AlbumsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<DeviceAlbum>>([]);
         public Task<MobileSource?> PickTreeAsync(CancellationToken ct) => Task.FromResult<MobileSource?>(null);

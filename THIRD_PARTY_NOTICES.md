@@ -1,5 +1,9 @@
 # Composants tiers de PixSeek
 
+La compression photo Android lie statiquement libjxl **0.11.2** et son implémentation SSIMULACRA2, ainsi que Brotli, Highway, libjpeg-turbo, libpng, skcms et zlib. Révisions exactes : `tools/binaries/photo-native.lock.json` ; textes de licence : `licenses/photo/`. Sources du pont C ABI et configuration : `native/photo/`. La préparation Android copie ces licences dans les actifs distribués.
+
+La chaîne photo Linux ajoute SSIMULACRA2 officiel libjxl **0.11.2**, ExifTool **13.68**, Perl **5.32.1** et libxcrypt **4.4.36**. URLs, empreintes et licences sont épinglées dans `tools/binaries/linux-x64.lock.json` ; les licences des paquets sont copiées par `bootstrap-unix.ps1` dans le dossier natif publié.
+
 Les licences complètes récupérées figurent dans `licenses/` et dans le dossier natif publié. Le projet existant conserve sa licence MIT. Les composants tiers gardent leurs propres conditions. Les textes communs sont regroupés dans `licenses/LGPL-2.1.txt` (LibVLC/LibVLCSharp) et `licenses/Apache-2.0.txt` (SFace, SigLIP2, Tokenizers.HuggingFace) ; les attributions et origines restent listées ci-dessous. La licence du corpus de tests reste avec les images, dans `tests/fixtures/LICENSE-scikit-image.txt`.
 
 | Composant | Version intégrée | Licence / origine |

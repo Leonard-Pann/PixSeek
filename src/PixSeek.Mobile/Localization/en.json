@@ -30,5 +30,14 @@
   "Pause": "Pause",
   "Subfolders": "Subfolders",
   "Library": "Library",
-  "AllPeople": "All people"
+  "AllPeople": "All people",
+  "CompressPhotos": "Compress",
+  "SelectPhotos": "Select photos.",
+  "PhotoExportHint": "Choose an output folder. Originals are preserved. Photos without a validated saving are copied unchanged.",
+  "ExportPhotos": "Export photos",
+  "PhotoExportSummary": "{0} exported · {1} compressed · {2:F2} MiB saved · {3} errors",
+  "ExportCancelled": "Export cancelled.",
+  "PerceptualLossless": "Perceptual Lossless",
+  "Quality": "Quality",
+  "BestCompression": "Best Compression"
 }

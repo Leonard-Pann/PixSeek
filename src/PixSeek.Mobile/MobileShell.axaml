@@ -27,9 +27,10 @@
             <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate></ComboBox.ItemTemplate>
           </ComboBox>
         </Grid>
-        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding IsSelecting}">
+        <Grid ColumnDefinitions="*,Auto,Auto" IsVisible="{Binding IsSelecting}">
           <Button Content="{Binding SelectionLabel}" Command="{Binding ClearSelectionCommand}" Classes="quiet" HorizontalAlignment="Left" />
-          <Button Grid.Column="1" Content="{Binding Text[AddPerson]}" Command="{Binding OpenPersonCommand}" Classes="primary" />
+          <Button Grid.Column="1" Content="{Binding Text[CompressPhotos]}" Command="{Binding OpenPhotoCompressionCommand}" IsVisible="{Binding PhotoCompressionSupported}" Classes="quiet" />
+          <Button Grid.Column="2" Content="{Binding Text[AddPerson]}" Command="{Binding OpenPersonCommand}" Classes="primary" />
         </Grid>
       </StackPanel>
       <Grid Grid.Row="3" ClipToBounds="True">
@@ -86,10 +87,21 @@
             <TextBlock Text="{Binding Text[AddMedia]}" Classes="heading" VerticalAlignment="Center" IsVisible="{Binding AddOpen}" />
             <TextBlock Text="{Binding Text[Settings]}" Classes="heading" VerticalAlignment="Center" IsVisible="{Binding SettingsOpen}" />
             <TextBlock Text="{Binding Text[AddPerson]}" Classes="heading" VerticalAlignment="Center" IsVisible="{Binding PersonOpen}" />
+            <TextBlock Text="{Binding Text[CompressPhotos]}" Classes="heading" VerticalAlignment="Center" IsVisible="{Binding CompressionOpen}" />
             <Button Grid.Column="1" Content="×" FontSize="26" Classes="quiet" Command="{Binding ClosePanelCommand}" AutomationProperties.Name="{Binding Text[Cancel]}" />
           </Grid>
           <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
             <Grid>
+              <StackPanel IsVisible="{Binding CompressionOpen}" Spacing="14">
+                <TextBlock Text="{Binding Text[PhotoExportHint]}" Classes="muted" />
+                <ComboBox SelectedIndex="{Binding PhotoModeIndex}" IsEnabled="{Binding !IsCompressingPhotos}">
+                  <ComboBoxItem Content="{Binding Text[PerceptualLossless]}" /><ComboBoxItem Content="{Binding Text[Quality]}" /><ComboBoxItem Content="{Binding Text[BestCompression]}" />
+                </ComboBox>
+                <TextBlock Text="{Binding PhotoExportStatus}" TextWrapping="Wrap" />
+                <ProgressBar Value="{Binding PhotoExportProgress}" Height="4" />
+                <Button Content="{Binding Text[ExportPhotos]}" Command="{Binding StartPhotoCompressionCommand}" IsEnabled="{Binding !IsCompressingPhotos}" Classes="primary" />
+                <Button Content="{Binding Text[Cancel]}" Command="{Binding CancelPhotoCompressionCommand}" IsVisible="{Binding IsCompressingPhotos}" />
+              </StackPanel>
               <StackPanel IsVisible="{Binding AddOpen}" Spacing="12">
                 <TextBlock Text="{Binding Text[ImportHint]}" Classes="muted" Margin="0,0,0,8" />
                 <Button Command="{Binding AddGalleryCommand}" Classes="wide">

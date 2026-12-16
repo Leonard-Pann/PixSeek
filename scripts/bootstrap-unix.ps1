@@ -32,6 +32,7 @@ function Checked-Download($Asset) {
  return $file
 }
 $allAssets=@($manifest.mediaPackages)+@($manifest.ffmpeg.assets)+@($manifest.sqliteVec)
+if($manifest.photoTools){$allAssets+=@($manifest.photoTools)}
 if($Rid -eq 'linux-x64'){$allAssets+=@($manifest.vlc.packages)}else{$allAssets+=@($manifest.vlc)}
 # Download only; target binaries are never executed on the Windows build host.
 $allAssets | ForEach-Object -Parallel {
@@ -56,7 +57,7 @@ function Expand-NativePackage($Asset) {
   if($LASTEXITCODE -ne 0){throw "Décompression échouée : $($compressed.Name)"}
  }
  foreach($tar in @(Get-ChildItem -LiteralPath $raw -File -Filter '*.tar')) {
-  dotnet $packager extract-tar $tar.FullName $directory 2>> (Join-Path $raw 'links.log')
+  dotnet $packager extract-tar $tar.FullName $directory --skip-manuals 2>> (Join-Path $raw 'links.log')
   if($LASTEXITCODE -ne 0){throw "Extraction tar échouée : $($tar.Name)"}
  }
  [IO.File]::WriteAllText($done,$Asset.sha256)
@@ -72,7 +73,9 @@ foreach($package in $manifest.mediaPackages) {
  foreach($file in Get-ChildItem -LiteralPath $directory -File -Recurse | Where-Object {$_.FullName -notlike '*\.archive\*'}) {
   $relative=[IO.Path]::GetRelativePath($directory,$file.FullName).Replace('\','/')
   $include=($relative -match '^lib/' -and $relative -match '\.(dylib|so)(\.|$)' -and $relative -notmatch '/python') -or
-   $relative -match '^etc/(ImageMagick|fonts)' -or $relative -match '^share/(fonts|ImageMagick)' -or $relative -in @('bin/magick','bin/cjxl','bin/djxl','bin/ffmpeg','bin/ffprobe')
+   $relative -match '^etc/(ImageMagick|fonts)' -or $relative -match '^share/(fonts|ImageMagick)' -or
+   $relative -match '^lib/(perl5|site_perl|vendor_perl)/' -or
+   $relative -in @('bin/magick','bin/cjxl','bin/djxl','bin/ffmpeg','bin/ffprobe','bin/perl','bin/exiftool','bin/avifenc','bin/avifdec','bin/heif-enc','bin/heif-dec','bin/ssimulacra2')
   if($include){Copy-NativeFile $file.FullName (Join-Path $media $relative)}
  }
  $licenses=Join-Path $directory 'info/licenses'
@@ -83,6 +86,20 @@ foreach($package in $manifest.mediaPackages) {
  }
  $index=Join-Path $directory 'info/index.json'
  if(Test-Path -LiteralPath $index){Copy-NativeFile $index (Join-Path $native ("licenses/conda/"+$package.name+"/package.json"))}
+}
+if($Rid -eq 'linux-x64' -and $manifest.photoTools) {
+ $archive=Checked-Download $manifest.photoTools
+ $photoRoot=Join-Path $unpacked $manifest.photoTools.sha256
+ New-Item -ItemType Directory -Path $photoRoot -Force | Out-Null
+ Expand-Archive -LiteralPath $archive -DestinationPath $photoRoot -Force
+ & $seven x (Join-Path $photoRoot release_file.tar.gz) "-o$photoRoot" -y -bso0 -bsp0
+ if($LASTEXITCODE -ne 0){throw 'Extraction des outils photo Linux échouée'}
+ dotnet $packager extract-tar (Join-Path $photoRoot release_file.tar) $photoRoot
+ if($LASTEXITCODE -ne 0){throw 'Extraction tar des outils photo Linux échouée'}
+ Copy-NativeFile (Join-Path $photoRoot tools/ssimulacra2) (Join-Path $media bin/ssimulacra2)
+ foreach($license in Get-ChildItem -LiteralPath $photoRoot -File -Filter 'LICENSE.*') {
+  Copy-NativeFile $license.FullName (Join-Path $native ('licenses/photo/'+$license.Name))
+ }
 }
 foreach($asset in $manifest.ffmpeg.assets) {
  $file=Checked-Download $asset
@@ -139,10 +156,17 @@ if($Rid -eq 'linux-x64') {
   Copy-NativeFile $file.FullName (Join-Path $native ('licenses/vlc/'+$file.Name))
  }
 }
-foreach($tool in @('magick','cjxl','djxl','ffmpeg','ffprobe')) {
+foreach($tool in @('magick','cjxl','djxl','ffmpeg','ffprobe','avifenc','avifdec','heif-enc','heif-dec','ssimulacra2')) {
+ if(!(Test-Path -LiteralPath (Join-Path $media "bin/$tool"))){continue}
  $template=[IO.File]::ReadAllText((Join-Path $repo 'tools/packaging/media-launcher.sh'))
  [IO.File]::WriteAllText((Join-Path $native $tool), $template.Replace('__TOOL__',$tool))
  if(!(Test-Path -LiteralPath (Join-Path $media "bin/$tool"))){throw "Outil natif absent : $tool"}
+}
+if($Rid -eq 'linux-x64') {
+ foreach($tool in @('ssimulacra2','perl','exiftool')) {
+  if(!(Test-Path -LiteralPath (Join-Path $media "bin/$tool"))){throw "Outil photo Linux absent : $tool"}
+ }
+ Copy-NativeFile (Join-Path $repo tools/packaging/exiftool-launcher.sh) (Join-Path $native exiftool)
 }
 if($Rid -like 'osx-*') {
  foreach($name in @('libmacosx_plugin.dylib','libosx_notifications_plugin.dylib')) {

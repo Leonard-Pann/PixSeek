@@ -80,6 +80,12 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
     public bool HasResults => !string.IsNullOrEmpty(ResultSummary);
     public bool CanValidate => !IsBusy && !HasResults && !string.IsNullOrWhiteSpace(Destination) && (_selectedFiles?.Count > 0 || Directory.Exists(SourceDirectory));
     public bool ImageBackendVisible => ImageCodec is not ("auto" or "original") && ImageEncoders.Count > 0;
+    public bool AutomaticPhotoModeVisible => ImageCodec == "auto";
+    public int AutomaticPhotoModeIndex
+    {
+        get => (int)PhotoCompressionPolicy.ModeForQuality(ImageQuality);
+        set { if (ImageCodec == "auto") ImageQuality = value == 0 ? 90 : value == 2 ? 35 : 65; }
+    }
     public bool VideoBackendVisible => VideoCodec is not ("auto" or "original") && VideoEncoders.Count > 0;
     public bool ImageQualityEnabled => ImageCodec == "auto" || (ImageCodec != "original" && SelectedImageEncoder?.Available == true);
     public bool VideoQualityEnabled => VideoCodec == "auto" || (VideoCodec != "original" && SelectedVideoEncoder?.Available == true);
@@ -89,7 +95,8 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
     public double VideoQualityMinimum => VideoCodec == "auto" ? 0 : SelectedVideoEncoder?.Minimum ?? 0;
     public double VideoQualityMaximum => VideoCodec == "auto" ? 100 : SelectedVideoEncoder?.Maximum ?? 100;
     public double VideoQualityStep => VideoCodec == "auto" ? 1 : SelectedVideoEncoder?.Step ?? 1;
-    public string ImageQualityLabel => QualityLabel(ImageCodec, SelectedImageEncoder, ImageQuality);
+    public string ImageQualityLabel => ImageCodec == "auto" ? TranslationService.Text(AutomaticPhotoModeIndex switch
+        { 0 => "PerceptualLossless", 2 => "BestCompression", _ => "Quality" }) : QualityLabel(ImageCodec, SelectedImageEncoder, ImageQuality);
     public string VideoQualityLabel => QualityLabel(VideoCodec, SelectedVideoEncoder, VideoQuality);
     public string ImageQualityLeft => QualityDirection(ImageCodec, SelectedImageEncoder, true);
     public string ImageQualityRight => QualityDirection(ImageCodec, SelectedImageEncoder, false);
@@ -255,7 +262,7 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
         encoder == null ? 0 : Math.Clamp(value ?? encoder.DefaultQuality, encoder.Minimum, encoder.Maximum);
     private void NotifyCodecProperties()
     {
-        foreach (var property in new[] { nameof(ImageBackendVisible), nameof(VideoBackendVisible), nameof(ImageQualityEnabled), nameof(VideoQualityEnabled),
+        foreach (var property in new[] { nameof(AutomaticPhotoModeVisible), nameof(AutomaticPhotoModeIndex), nameof(ImageBackendVisible), nameof(VideoBackendVisible), nameof(ImageQualityEnabled), nameof(VideoQualityEnabled),
             nameof(ImageQualityMinimum), nameof(ImageQualityMaximum), nameof(ImageQualityStep), nameof(VideoQualityMinimum), nameof(VideoQualityMaximum), nameof(VideoQualityStep),
             nameof(ImageQualityLabel), nameof(VideoQualityLabel), nameof(ImageQualityLeft), nameof(ImageQualityRight), nameof(VideoQualityLeft), nameof(VideoQualityRight),
             nameof(ImageCodecStatus), nameof(VideoCodecStatus), nameof(ImageContainerHint), nameof(VideoContainerHint), nameof(PresetDescription) })
@@ -309,7 +316,7 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
         VideoQuality = NativeQuality(value, value != null && _nativeQualities.TryGetValue(value.Id, out var quality) ? quality : null);
         NotifyCodecProperties();
     }
-    partial void OnImageQualityChanged(double value) { if (!_loading && ImageCodec == "auto") _imageAutoQuality = Math.Clamp(value, 0, 100); OnPropertyChanged(nameof(ImageQualityLabel)); }
+    partial void OnImageQualityChanged(double value) { if (!_loading && ImageCodec == "auto") _imageAutoQuality = Math.Clamp(value, 0, 100); OnPropertyChanged(nameof(ImageQualityLabel)); OnPropertyChanged(nameof(AutomaticPhotoModeIndex)); }
     partial void OnVideoQualityChanged(double value) { if (!_loading && VideoCodec == "auto") _videoAutoQuality = Math.Clamp(value, 0, 100); OnPropertyChanged(nameof(VideoQualityLabel)); }
     partial void OnInputLibraryFolderChanged(LibraryFolder? value) { if (value != null) SourceDirectory = value.Path; }
     partial void OnSourceDirectoryChanged(string value)

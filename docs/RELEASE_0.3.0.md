@@ -1,5 +1,7 @@
 # PixSeek 0.3.0 — 21 octobre 2026
 
+> Document historique : les changements, commandes et résultats ci-dessous concernent cette version ou campagne. Pour le fonctionnement actuel, voir [ARCHITECTURE.md](ARCHITECTURE.md), [COMPRESSION.md](COMPRESSION.md), [ANDROID.md](ANDROID.md) et [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Les artefacts générés peuvent avoir été nettoyés.
+
 ## Fonctionnalités
 
 - Clic droit dans la visionneuse : Copier le média. Les photos exposent un bitmap indépendant du cache et le fichier original ; les vidéos exposent le fichier. Le presse-papier Windows est vidé vers les formats natifs persistants par FlushAsync. La copie reste valable après navigation, fermeture de la visionneuse et vidage du cache.

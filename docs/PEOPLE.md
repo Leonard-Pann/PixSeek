@@ -1,4 +1,6 @@
-# Personnes — PixSeek 0.3.1
+# Recherche de personnes
+
+Cette page décrit principalement le parcours desktop. Android dispose aussi de références et de recherche de personnes, avec ses propres sélecteurs et stockage privé : voir [ANDROID.md](ANDROID.md).
 
 ## Utilisation
 
@@ -44,7 +46,7 @@ Les personnes, alias, vecteurs de référence et observations des visages sont d
 
 L'indexation faciale démarre dès l'import, avant même la création d'une personne. Les nouvelles photos prêtes sont signalées par LibraryIndexer et un signal groupé déclenche son worker pendant que les miniatures et l'indexation sémantique continuent. Au lancement, les anciennes photos sans signature faciale sont aussi rattrapées. L'indexation faciale dispose de son propre worker et de sessions CPU limitées à deux threads internes. Elle peut fonctionner en parallèle avec la galerie et l'indexation sémantique. Les mêmes signatures sont réutilisées au redémarrage et lors des réconciliations automatiques. Les fichiers modifiés sont réanalysés et les fichiers absents sont exclus des recherches.
 
-Cette révision traite **les photos**, pas encore les visages des frames vidéo. Les petits visages, profils, occlusions, flous, jumeaux, changements d'âge et d'éclairage peuvent produire des erreurs ou des absences. La réduction à 640 pixels peut manquer de petits visages dans une grande photo de groupe. Aucun taux de reconnaissance général n'est revendiqué. La recherche par mot-clé reste limitée à 240 médias et au voisinage borné de 1 920 visages par référence. Le filtre de personnes de la photothèque parcourt toutes les correspondances, avec pagination, sans limite de 240 photos.
+L'index facial traite **les photos**, pas les visages des frames vidéo. Les petits visages, profils, occlusions, flous, jumeaux, changements d'âge et d'éclairage peuvent produire des erreurs ou des absences. La réduction à 640 pixels peut manquer de petits visages dans une grande photo de groupe. Aucun taux de reconnaissance général n'est revendiqué. La recherche par mot-clé reste limitée à 240 médias et au voisinage borné de 1 920 visages par référence. Le filtre de personnes de la photothèque parcourt toutes les correspondances, avec pagination, sans limite de 240 photos.
 
 Les tests réels utilisent deux portraits NASA du domaine public : Eileen Collins et Neil Armstrong, des variantes redimensionnées/assombries et une image de groupe générée avec les deux portraits. Ils vérifient détection, normalisation, ressemblance de la même personne, distinction des deux personnes, choix explicite dans un groupe, persistance, filtrage par dossier, priorité dans la recherche et suppression. Ce petit corpus n'est pas une évaluation sur une population représentative.
 

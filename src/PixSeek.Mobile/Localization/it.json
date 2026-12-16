@@ -30,5 +30,14 @@
   "Pause": "Pausa",
   "Subfolders": "Sottocartelle",
   "Library": "Libreria",
-  "AllPeople": "Tutte le persone"
+  "AllPeople": "Tutte le persone",
+  "CompressPhotos": "Comprimi",
+  "SelectPhotos": "Seleziona delle foto.",
+  "PhotoExportHint": "Scegli una cartella di destinazione. Gli originali sono conservati. Le foto senza risparmio verificato vengono copiate integralmente.",
+  "ExportPhotos": "Esporta foto",
+  "PhotoExportSummary": "{0} esportate · {1} compresse · {2:F2} MiB risparmiati · {3} errori",
+  "ExportCancelled": "Esportazione annullata.",
+  "PerceptualLossless": "Perceptual Lossless",
+  "Quality": "Quality",
+  "BestCompression": "Best Compression"
 }

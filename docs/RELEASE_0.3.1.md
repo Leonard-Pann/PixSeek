@@ -1,5 +1,7 @@
 # PixSeek 0.3.1 — sélection, personnes et ouverture des médias
 
+> Document historique : les changements, commandes et résultats ci-dessous concernent cette version ou campagne. Pour le fonctionnement actuel, voir [ARCHITECTURE.md](ARCHITECTURE.md), [COMPRESSION.md](COMPRESSION.md), [ANDROID.md](ANDROID.md) et [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Les artefacts générés peuvent avoir été nettoyés.
+
 ## Changements implémentés
 
 - Le conteneur de ligne virtualisé n'a plus de chrome de survol/sélection. Seule la carte sous le pointeur reçoit un contour.

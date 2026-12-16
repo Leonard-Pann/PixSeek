@@ -1,4 +1,4 @@
-> Rapport historique du 19 octobre. La livraison actuelle et ses validations sont décrites dans [la révision 0.2.0 du 20 octobre](UX_UPDATE_2026-10-20.md).
+> Rapport historique du 19 octobre 2026 : les fonctionnalités absentes, commandes, versions et mesures ci-dessous décrivent cette campagne, pas l'état actuel. Consulter [ARCHITECTURE.md](ARCHITECTURE.md), [COMPRESSION.md](COMPRESSION.md), [ANDROID.md](ANDROID.md) et [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md). Les artefacts générés peuvent avoir été nettoyés.
 
 # Rapport de développement — 19 octobre 2026
 

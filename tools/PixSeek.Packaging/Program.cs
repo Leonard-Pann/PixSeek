@@ -9,7 +9,7 @@ using System.Security.Cryptography;
 if (args.Length == 0) throw new ArgumentException("extract-tar | pack | inspect | icns");
 switch (args[0])
 {
-    case "extract-tar": Extract(args[1], args[2]); break;
+    case "extract-tar": Extract(args[1], args[2], args.Contains("--skip-manuals")); break;
     case "pack": Pack(args[1], args[2], args[3]); break;
     case "verify-package":
         using (var archive = File.OpenRead(args[1]))
@@ -136,7 +136,7 @@ switch (args[0])
 }
 
 static void WriteInt(Stream stream, int value) { Span<byte> bytes = stackalloc byte[4]; BinaryPrimitives.WriteInt32BigEndian(bytes, value); stream.Write(bytes); }
-static void Extract(string archive, string directory)
+static void Extract(string archive, string directory, bool skipManuals = false)
 {
     var root = Path.GetFullPath(directory);
     Directory.CreateDirectory(root);
@@ -153,6 +153,8 @@ static void Extract(string archive, string directory)
     while (tar.GetNextEntry() is { } entry)
     {
         if (entry.Name is "." or "./") continue;
+        // Unix Perl manual names contain ':'; runtime bundles do not include manuals.
+        if (skipManuals && (entry.Name.StartsWith("man/", StringComparison.Ordinal) || entry.Name.StartsWith("share/man/", StringComparison.Ordinal))) continue;
         var destination = Target(entry.Name.TrimEnd('/'));
         if (entry.EntryType == TarEntryType.Directory) { Directory.CreateDirectory(destination); continue; }
         if (entry.EntryType is TarEntryType.SymbolicLink or TarEntryType.HardLink)

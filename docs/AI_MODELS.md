@@ -22,7 +22,7 @@ Les configurations, URLs, tailles et tous les hashes sont dans `tools/models/man
 - Tokenizer : JSON Hugging Face XLM-RoBERTa Unigram, avec son normaliseur, prétraitement et post-traitement exacts. Aucun découpage artisanal par mots.
 - Padding ID 1, BOS 0, EOS 2, maximum 77 tokens ; les tokens sont tronqués en gardant EOS. Le type entier est choisi d'après les métadonnées ONNX.
 
-## Prétraitement image
+## Prétraitement image sur desktop
 
 ImageMagick décode la première frame, corrige l'orientation, convertit en sRGB, compose l'alpha sur blanc pour l'IA seulement, redimensionne le côté court à 224 en bicubique Catrom puis crop central 224 × 224. Les octets RGB sont convertis en float32 NCHW :
 
@@ -34,7 +34,7 @@ pixel = (byte / 255 - mean[channel]) / std[channel]
 
 Les paramètres viennent de `visual/preprocess_cfg.json`. Catrom est l'approximation bicubique utilisée par ce pipeline ImageMagick ; elle peut présenter de petites différences d'arrondi par rapport au resize Pillow de référence. Les tests valident la recherche sur corpus réel, pas une identité bit à bit avec l'implémentation Python d'Immich.
 
-## Installation et état
+## Installation et état sur desktop
 
 Le bouton Paramètres télécharge en streaming avec progression, fichier `.partial`, contrôle SHA-256 et renommage après validation. Il permet de recommencer après erreur et d'annuler. Un fichier présent mais corrompu n'est pas chargé. La présence et la taille servent seulement à afficher « poids présents » ; le chargement vérifie les hashes. Deux sessions CPU sont réutilisées. Le parallélisme interne est borné à huit threads maximum. Prévoir plusieurs Go de RAM libre (les poids seuls représentent environ 1,48 Go).
 
@@ -51,7 +51,7 @@ CREATE VIRTUAL TABLE MediaVector USING vec0(embedding float[512] distance_metric
 SELECT rowid, distance FROM MediaVector WHERE embedding MATCH $vector AND k=$k;
 ```
 
-Les paramètres sont des BLOB float32. Le score UI est `1 - distance`. Il s'agit d'une similarité, pas d'une probabilité ni d'une certitude. Les résultats sont ordonnés par distance croissante puis dédupliqués par média. Les filtres UI sont actuellement appliqués après les 240 meilleurs médias ; voir limites.
+Les paramètres sont des BLOB float32. Le score UI est `1 - distance`. Il s'agit d'une similarité, pas d'une probabilité ni d'une certitude. Les résultats sont ordonnés par distance croissante puis dédupliqués par média. Les filtres type, dossier et personne sont appliqués avant le KNN ; les résultats sémantiques restent limités à 240 médias.
 
 Le test réel retrouve en tête le chat, le café et l'astronaute pour trois requêtes françaises. Le test de pipeline indexe aussi une vidéo à deux scènes et retrouve un timestamp dans la partie astronaute. Ce petit corpus valide le câblage et quelques cas ; ce n'est pas une évaluation exhaustive de qualité sur une photothèque personnelle.
 
@@ -65,8 +65,12 @@ Image : RGB float32 NCHW [1,3,224,224], resize squash bicubique (pas de crop), m
 
 L'inférence réelle et trois recherches françaises ont été exécutées. Le test bascule ensuite vers XLM-R (512D) et reconstruit l'index. Ce test est une validation fonctionnelle sur un petit corpus, pas un classement comparatif de qualité.
 
-Installation : Settings → AI model, Download à côté de SigLIP2. Pour les tests : pwsh -File scripts/install-model.ps1 -Model siglip2. Les fichiers alternatifs sont stockés sous models/siglip2 dans les données utilisateur. XLM-R/ViT-B32 reste le choix initial et est préinstallé dans la publication Windows ; SigLIP2 reste optionnel.
+Installation : Settings → AI model, Download à côté de SigLIP2. Pour les tests : pwsh -File scripts/install-model.ps1 -Model siglip2. Sur desktop, les fichiers alternatifs sont stockés sous `<exécutable>/models/siglip2`. XLM-R/ViT-B32 reste le choix initial et est préinstallé dans la publication Windows ; SigLIP2 reste optionnel.
 
 ## Modèles faciaux 0.3.0
 
 YuNet 2023mar + SFace 2021dec, fichiers OpenCV Zoo épinglés et vérifiés dans tools/models/faces.json. Ces modèles sont indépendants du couple multimodal actif. SFace produit 128 dimensions normalisées après alignement sur cinq points. Voir [PEOPLE](PEOPLE.md) pour les paramètres exacts, l'installation, le classement et les limites.
+
+## Android
+
+Android utilise un modèle XLM-R quantifié et un tokenizer SentencePiece préparés dans les assets, ainsi que YuNet/SFace. Les modèles sont copiés dans le stockage privé de l'application et vérifiés au démarrage ; les images sont décodées par les adaptateurs Android. Le choix et le téléchargement desktop de SigLIP2 ne décrivent pas le parcours mobile. Voir [ANDROID.md](ANDROID.md).

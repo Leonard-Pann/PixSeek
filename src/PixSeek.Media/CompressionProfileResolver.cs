@@ -53,6 +53,25 @@ public sealed class CompressionProfileResolver(NativeTools tools)
         return r.MediaType == MediaType.Image ? Image(r, e, p) : Video(r, e, p);
     }
     public static string Extension(string codec) => codec switch { "jxl" => ".jxl", "avif" => ".avif", "heic" => ".heic", "png" => ".png", _ => ".mkv" };
+    public CompressionPlan CreateAutomaticPhoto(EncodingRequest request, EncoderDescriptor encoder, double value,
+        int width, int height, PhotoCompressionSettings settings, bool reversible = false)
+    {
+        var plan = Create(request with { Options = request.Options with { Effort = 5 } }, encoder, value,
+            width, height, reversible, reversible);
+        var threads = Math.Max(1, Math.Min(4, Environment.ProcessorCount)).ToString(CultureInfo.InvariantCulture);
+        var q = Number(value);
+        var gray = request.Metadata.Technical.ColorSpace.Equals("gray", StringComparison.OrdinalIgnoreCase);
+        return plan with { ConvertsToSrgb = false, Arguments = encoder.Id switch
+        {
+            "cjxl" => [Input, Output, "-d", q, "-e", "5", "--num_threads=" + threads,
+                "--lossless_jpeg=" + (reversible ? "1" : "0"), "--container=1"],
+            "avifenc" => ["--qcolor", q, "--qalpha", "100", "--speed", "6", "--jobs", threads,
+                "--yuv", gray ? "400" : settings.Chroma, "--depth", request.Metadata.Technical.BitDepth.ToString(CultureInfo.InvariantCulture), Input, Output],
+            "heif-enc" => ["--hevc", "-e", "x265", "-q", q, "-p", "preset=medium", "-p", "chroma=420",
+                "-p", "x265:pools=" + threads, "-p", "x265:frame-threads=1", "-p", "x265:log-level=error", "-o", Output, Input],
+            _ => throw new NotSupportedException("Encodeur photo non pris en charge : " + encoder.Id)
+        }};
+    }
     private static CompressionPlan Image(EncodingRequest r, EncoderDescriptor e, CompressionPlan p)
     {
         var q = Number(p.NativeQuality);
