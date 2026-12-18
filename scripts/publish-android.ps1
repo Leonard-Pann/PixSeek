@@ -48,7 +48,8 @@ try {
     $signed = Get-ChildItem PixSeek.Android/bin/Release/net10.0-android36.0 -Recurse -Filter app.pixseek.mobile-Signed.apk | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     if (!$signed) { throw 'Signed APK missing' }
     $releases = (New-Item -ItemType Directory -Path artifacts/releases -Force).FullName
-    $name = if ($EmulatorOnly) { 'PixSeek-0.3.2-android-x64-test.apk' } else { 'PixSeek-0.3.2-android.apk' }
+    $version = ([xml](Get-Content PixSeek.Android/PixSeek.Android.csproj -Raw)).SelectSingleNode('//ApplicationDisplayVersion').InnerText
+    $name = if ($EmulatorOnly) { "PixSeek-$version-android-x64-test.apk" } else { "PixSeek-$version-android.apk" }
     $output = Join-Path $releases $name
     Copy-Item -LiteralPath $signed.FullName -Destination $output -Force
     $env:JAVA_HOME = $JavaSdkDirectory

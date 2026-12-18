@@ -15,19 +15,19 @@ public sealed class PlatformPaths : IPlatformPaths
     public PlatformPaths(string? data = null, string? native = null)
     {
         var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        data = string.IsNullOrWhiteSpace(data) ? EnvironmentPath("PIXSEEK_DATA_DIR") : data;
-        Data = data ?? (OperatingSystem.IsMacOS() ? Path.Combine(user, "Library", "Application Support", "PixSeek") : OperatingSystem.IsLinux() ? Path.Combine(EnvironmentPath("XDG_DATA_HOME") ?? Path.Combine(user, ".local", "share"), "PixSeek") : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PixSeek"));
-        var rid = $"{(OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux")}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
+        Data = string.IsNullOrWhiteSpace(data) ? EnvironmentPath("PIXSEEK_DATA_DIR") ?? DefaultDataDirectory(user) : data;
+        var os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsMacOS() ? "osx" : "linux";
+        var rid = $"{os}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
         Native = native ?? Path.Combine(AppContext.BaseDirectory, "runtimes", rid, "native");
-        foreach (var path in new[]
-        {
-            Data,
-            Cache,
-            Logs
-        }
+        Directory.CreateDirectory(Cache);
+        Directory.CreateDirectory(Logs);
+    }
 
-        )
-            Directory.CreateDirectory(path);
+    private static string DefaultDataDirectory(string user)
+    {
+        if (OperatingSystem.IsMacOS()) return Path.Combine(user, "Library", "Application Support", "PixSeek");
+        if (OperatingSystem.IsLinux()) return Path.Combine(EnvironmentPath("XDG_DATA_HOME") ?? Path.Combine(user, ".local", "share"), "PixSeek");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PixSeek");
     }
 
     private static string? EnvironmentPath(string name)
@@ -44,7 +44,6 @@ public sealed record UserSettings
     public string ActiveModelId { get; init; } = "xlmr";
     public int FrameIntervalSeconds { get; init; } = 10;
     public int MaxVideoFrames { get; init; } = 120;
-    public long MaxCacheBytes { get; init; } = 2L * 1024 * 1024 * 1024;
     public CompressionOptions Compression { get; init; } = new();
 }
 

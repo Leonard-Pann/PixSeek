@@ -9,7 +9,7 @@ if(-not $RedistPath) {
         if($visualStudio){$RedistPath=Join-Path $visualStudio "VC/Redist/MSVC/$($lock.version)"}
     }
 }
-if(-not $RedistPath -or -not(Test-Path $RedistPath)) { throw "Redistribuables de build MSVC $($lock.version) absents. Fournir le répertoire redistribuable d'une installation Visual Studio licenciée à scripts/stage-windows-crt.ps1 -RedistPath. Voir DEPENDENCIES.md. Aucun runtime n'est installé globalement." }
+if(-not $RedistPath -or -not(Test-Path $RedistPath)) { throw "Redistribuables de build MSVC $($lock.version) absents. Fournir le répertoire redistribuable d'une installation Visual Studio licenciée à scripts/stage-windows-crt.ps1 -RedistPath. Voir docs/BUILD.md. Aucun runtime n'est installé globalement." }
 $native=Join-Path $repo 'runtimes/win-x64/native'
 $applocal=Join-Path $repo 'runtimes/win-x64/applocal'
 New-Item -ItemType Directory -Force $native,$applocal | Out-Null

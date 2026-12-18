@@ -175,7 +175,7 @@ public sealed partial class UiTests
         var dialog = window.GetVisualDescendants().OfType<PersonDialogView>().Single();
         Assert.Same(window, TopLevel.GetTopLevel(dialog));
         Assert.True(vm.People.CanAdd);
-        Capture(window, "pixseek-add-person");
+        AssertRendered(window);
         await vm.People.AddCommand.ExecuteAsync(null);
         await vm.People.PendingIndex;
         Assert.Equal(analysesBeforeFirstPerson, faceIndexer.AnalysisCount);

@@ -4,14 +4,14 @@ public enum PhotoCodec { Jxl, Avif, Heif }
 public readonly record struct PhotoRectangle(int X, int Y, int Width, int Height);
 public sealed record PhotoRegion(PhotoRectangle Encoded, PhotoRectangle Evaluated);
 
-/// <summary>Separate search, selection and final thresholds are intentional in docs/ALGO.md.</summary>
+/// <summary>The search uses the same score as selection. Regional estimates are checked again on the whole image.</summary>
 public sealed record PhotoCompressionSettings(PhotoCodec Codec, CompressionPreset Mode, double Initial, double Step,
     int MaxAttempts, TimeSpan Budget, string Chroma, double WholeSearchScore, double RegionSearchScore,
     double RegionSelectionScore, double WholeFinalScore, double RegionFinalScore, double MinimumGain, long MinimumBytes);
 
 public static class PhotoCompressionPolicy
 {
-    public const string Version = "photo-regions-v1";
+    public const string Version = "photo-regions-v2";
     public const int RegionSize = 384, EvaluationSize = 320;
     public const double SearchBudgetFraction = .8, MinimumDistance = .05, MaximumDistance = 8, DistanceTolerance = .05;
     public static CompressionPreset ModeForQuality(double quality) => quality >= 82.5 ? CompressionPreset.PerceptualLossless
@@ -21,13 +21,20 @@ public static class PhotoCompressionPolicy
     {
         var index = (int)mode;
         if (index is < 0 or > 2) throw new ArgumentOutOfRangeException(nameof(mode));
-        var initial = codec switch { PhotoCodec.Jxl => new[] { .5, 1, 2 }, PhotoCodec.Avif => [85, 70, 60], PhotoCodec.Heif => [65, 50, 45], _ => throw new ArgumentOutOfRangeException(nameof(codec)) };
-        var budgets = codec switch { PhotoCodec.Jxl => new[] { 18d, 9, 18 }, PhotoCodec.Avif => [18, 13.5, 9], _ => [9, 9, 18] };
-        return new(codec, mode, initial[index], codec == PhotoCodec.Jxl ? 1.5 : 8, index + 3,
+        ReadOnlySpan<double> initial = codec switch
+        {
+            PhotoCodec.Jxl => [1, 2, 3], PhotoCodec.Avif => [85, 70, 60], PhotoCodec.Heif => [65, 50, 45],
+            _ => throw new ArgumentOutOfRangeException(nameof(codec))
+        };
+        ReadOnlySpan<double> budgets = codec switch
+        {
+            PhotoCodec.Jxl => [18, 18, 20], PhotoCodec.Avif => [18, 13.5, 9], _ => [9, 9, 18]
+        };
+        var (whole, region, final) = index switch { 0 => (88, 84, 83), 1 => (79, 74, 73), _ => (67, 62, 61) };
+        // A stronger mode must not lose a valid saving simply because the input is small.
+        return new(codec, mode, initial[index], codec == PhotoCodec.Jxl ? 1.5 : 8, index == 2 ? 5 : 4,
             TimeSpan.FromSeconds(budgets[index]), index == 0 ? "444" : "420",
-            new[] { 88.5, 81.15, 69 }[index], new[] { 85.45, 74.12, 64.89 }[index],
-            new[] { 85d, 75, 65 }[index], new[] { 90d, 80, 70 }[index], new[] { 84d, 74, 64 }[index],
-            new[] { .05, .10, .15 }[index], new[] { 16L, 32, 64 }[index] * 1024);
+            whole, region, region, whole, final, .05, 4 * 1024);
     }
 
     public static int RegionCount(int width, int height)
@@ -160,11 +167,9 @@ public sealed class PhotoCompressionEngine(TimeProvider? timeProvider = null)
         if (session.Source.UnsupportedReason is { } unsupported) return new(null, null, trials, 0, unsupported, Elapsed(), issues);
         PhotoCodec? codec = null;
         var available = session.AvailableCodecs;
-        var hasJxl = false;
         for (var i = 0; i < available.Count; i++)
         {
             var candidate = available[i];
-            hasJxl |= candidate == PhotoCodec.Jxl;
             if (candidate is >= PhotoCodec.Jxl and <= PhotoCodec.Heif && (codec == null || candidate < codec.Value)) codec = candidate;
         }
         if (codec == null) throw new NotSupportedException("Aucun encodeur compatible n'a été trouvé.");
@@ -173,23 +178,14 @@ public sealed class PhotoCompressionEngine(TimeProvider? timeProvider = null)
         var sampled = regions.Count > 1;
         await session.PrepareRegionsAsync(regions, ct).ConfigureAwait(false);
         var candidates = new List<PhotoEncodedCandidate>();
-        if (mode == CompressionPreset.PerceptualLossless && session.Source.IsJpeg && hasJxl)
-        {
-            try
-            {
-                await Checkpoint().ConfigureAwait(false);
-                var lossless = await session.EncodeAndMeasureAsync(PhotoCompressionPolicy.Settings(PhotoCodec.Jxl, mode), 0, false, true, ct).ConfigureAwait(false);
-                if (lossless.Candidate is { } candidate) AddCandidate(candidate);
-            }
-            catch (Exception e) when (Recoverable(e)) { issues.Add("JPEG→JXL : " + e.Message); }
-        }
+        var threshold = sampled ? settings.RegionFinalScore : settings.WholeFinalScore;
         var search = new PhotoParameterSearch(settings);
         var value = settings.Initial;
         var reason = "max_attempts";
         for (var i = 0; i < settings.MaxAttempts; i++)
         {
             await Checkpoint().ConfigureAwait(false);
-            if (sampled && Elapsed() >= settings.Budget * PhotoCompressionPolicy.SearchBudgetFraction) { reason = "region_time_budget"; break; }
+            if (sampled && i > 0 && Elapsed() >= settings.Budget * PhotoCompressionPolicy.SearchBudgetFraction) { reason = "region_time_budget"; break; }
             progress?.Report(new(i + 1, settings.MaxAttempts, Elapsed(), settings.Budget));
             try
             {
@@ -203,24 +199,51 @@ public sealed class PhotoCompressionEngine(TimeProvider? timeProvider = null)
             }
             catch (Exception e) when (Recoverable(e)) { issues.Add(e.Message); reason = "trial_error"; break; }
         }
-        // Selection has its own thresholds in ALGO.md, including trials that did not pass the search target.
-        var eligible = trials.Where(t => t.Score >= settings.RegionSelectionScore).ToArray();
-        if (sampled && eligible.Length > 0)
+        if (sampled)
+        {
+            var eligible = trials.Where(t => t.Score >= settings.RegionSelectionScore)
+                .OrderBy(t => codec == PhotoCodec.Jxl ? -t.Parameter : t.Parameter).Take(2);
+            foreach (var trial in eligible)
+            {
+                await Checkpoint().ConfigureAwait(false);
+                progress?.Report(new(trials.Count, settings.MaxAttempts, Elapsed(), settings.Budget, true));
+                try
+                {
+                    var full = await session.EncodeAndMeasureAsync(settings, trial.Parameter, false, false, ct).ConfigureAwait(false);
+                    if (full.Candidate is { } candidate) AddCandidate(candidate);
+                    // A region may be more forgiving than the full frame. Retry once
+                    // with the next passing setting, only for a quality miss.
+                    if (full.Score >= threshold || full.Candidate is { TechnicalValidationPassed: false }) break;
+                }
+                catch (Exception e) when (Recoverable(e)) { issues.Add(e.Message); break; }
+            }
+        }
+        // Evaluate this independent candidate after the search so it never consumes
+        // the regional search budget. Every preset can benefit from exact JPEG reconstruction.
+        if (session.Source.IsJpeg && codec == PhotoCodec.Jxl)
         {
             await Checkpoint().ConfigureAwait(false);
-            var selected = codec == PhotoCodec.Jxl ? eligible.Max(t => t.Parameter) : eligible.Min(t => t.Parameter);
-            progress?.Report(new(trials.Count, settings.MaxAttempts, Elapsed(), settings.Budget, true));
             try
             {
-                var full = await session.EncodeAndMeasureAsync(settings, selected, false, false, ct).ConfigureAwait(false);
-                if (full.Candidate is { } candidate) AddCandidate(candidate);
+                var lossless = await session.EncodeAndMeasureAsync(settings, 0, false, true, ct).ConfigureAwait(false);
+                if (lossless.Candidate is { } candidate) AddCandidate(candidate);
             }
-            catch (Exception e) when (Recoverable(e)) { issues.Add(e.Message); }
+            catch (Exception e) when (Recoverable(e)) { issues.Add("JPEG→JXL : " + e.Message); }
         }
-        var threshold = sampled ? settings.RegionFinalScore : settings.WholeFinalScore;
+        ct.ThrowIfCancellationRequested();
         var chosen = candidates.Where(c => c.TechnicalValidationPassed && double.IsFinite(c.Score) && c.Score >= threshold &&
             PhotoCompressionPolicy.EnoughGain(session.Source.Bytes, c.Bytes, settings)).MinBy(c => c.Bytes);
-        return new(chosen, codec, trials, regions.Count, reason, Elapsed(), issues);
+        if (chosen == null && issues.Count == 0)
+        {
+            var best = candidates.Where(c => c.TechnicalValidationPassed && c.Score >= threshold).MinBy(c => c.Bytes);
+            if (best != null)
+                issues.Add($"Gain insuffisant ({session.Source.Bytes - best.Bytes} octets sur {session.Source.Bytes}, minimum {settings.MinimumGain:P0} et {settings.MinimumBytes} octets).");
+            else if (candidates.Count > 0)
+                issues.Add($"SSIMULACRA2 de l'image entière insuffisant (maximum {candidates.Max(c => c.Score):0.##}, minimum {threshold}).");
+            else if (trials.Count > 0)
+                issues.Add($"SSIMULACRA2 des régions insuffisant (maximum {trials.Max(t => t.Score):0.##}, minimum {settings.RegionSelectionScore}).");
+        }
+        return new(chosen, codec, trials, regions.Count, reason, Elapsed(), issues.Distinct().ToArray());
 
         void AddCandidate(PhotoEncodedCandidate candidate)
         {
@@ -229,5 +252,5 @@ public sealed class PhotoCompressionEngine(TimeProvider? timeProvider = null)
         }
         async Task Checkpoint() { ct.ThrowIfCancellationRequested(); if (checkpoint != null) await checkpoint(ct).ConfigureAwait(false); }
     }
-    private static bool Recoverable(Exception e) => e is IOException or InvalidOperationException or NotSupportedException or TimeoutException;
+    private static bool Recoverable(Exception e) => e is IOException or InvalidDataException or InvalidOperationException or NotSupportedException or TimeoutException;
 }

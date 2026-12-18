@@ -20,7 +20,7 @@ public sealed class CompressionCodecChoice(string id, bool available, string? un
     public void RefreshLabel() => PropertyChanged?.Invoke(this, new(nameof(Label)));
 }
 
-public partial class OptimizerViewModel(MediaCompressionService compression, SettingsStore settings, NativeTools tools, ICompressionCodecPolicy codecPolicy, LibraryDatabase db) : ObservableObject
+public partial class OptimizerViewModel(MediaCompressionService compression, SettingsStore settings, NativeTools tools, LibraryDatabase db) : ObservableObject
 {
     public Action<string>? Error { get; set; }
     public Action? RequestClose { get; set; }
@@ -84,7 +84,7 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
     public int AutomaticPhotoModeIndex
     {
         get => (int)PhotoCompressionPolicy.ModeForQuality(ImageQuality);
-        set { if (ImageCodec == "auto") ImageQuality = value == 0 ? 90 : value == 2 ? 35 : 65; }
+        set { if (ImageCodec == "auto") ImageQuality = AdaptiveCompressionPolicy.PresetQuality((CompressionPreset)value); }
     }
     public bool VideoBackendVisible => VideoCodec is not ("auto" or "original") && VideoEncoders.Count > 0;
     public bool ImageQualityEnabled => ImageCodec == "auto" || (ImageCodec != "original" && SelectedImageEncoder?.Available == true);
@@ -209,8 +209,8 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
             PopulateCodecs(ImageCodecs, ["auto", "jxl", "avif", "heic", "png", "original"]);
             PopulateCodecs(VideoCodecs, ["auto", "av1", "hevc", "h264", "vp9", "original"]);
             PresetIndex = Math.Clamp((int)options.Preset, 0, 2);
-            ImageCodec = CompressionCodecs.Normalize(string.IsNullOrWhiteSpace(options.ImageCodec) ? codecPolicy.ImageDefault(tools.Capabilities) : options.ImageCodec);
-            VideoCodec = CompressionCodecs.Normalize(string.IsNullOrWhiteSpace(options.VideoCodec) ? codecPolicy.VideoDefault(tools.Capabilities) : options.VideoCodec);
+            ImageCodec = CompressionCodecs.Normalize(options.ImageCodec);
+            VideoCodec = CompressionCodecs.Normalize(options.VideoCodec);
             if (!ImageCodecs.Any(c => c.Id == ImageCodec)) ImageCodec = "auto";
             if (!VideoCodecs.Any(c => c.Id == VideoCodec)) VideoCodec = "auto";
             SelectedImageCodec = ImageCodecs.Single(c => c.Id == ImageCodec);
@@ -339,7 +339,7 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
     partial void OnPresetIndexChanged(int value)
     {
         if (_loading) return;
-        _imageAutoQuality = _videoAutoQuality = value == 0 ? 90 : value == 2 ? 35 : 65;
+        _imageAutoQuality = _videoAutoQuality = AdaptiveCompressionPolicy.PresetQuality((CompressionPreset)value);
         if (ImageCodec == "auto") ImageQuality = _imageAutoQuality;
         if (VideoCodec == "auto") VideoQuality = _videoAutoQuality;
         OnPropertyChanged(nameof(PresetDescription));

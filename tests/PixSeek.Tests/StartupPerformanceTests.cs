@@ -79,15 +79,11 @@ public sealed partial class UiTests
         var movie = Path.Combine(paths.Data, "warm-runtime-test.mp4");
         await services.GetRequiredService<ProcessRunner>().CheckedAsync(services.GetRequiredService<NativeTools>().PathFor("ffmpeg"),
             ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=20", "-t", "2", "-c:v", "libx264", movie]);
-        var timer = System.Diagnostics.Stopwatch.StartNew();
         await using (var session = await runtime.CreateSessionAsync(640, 360, default))
         {
             await Task.Run(() => session.Play(movie));
             await UntilAsync(() => session.RenderedFrames > 0, 5000);
-            var firstFrameMs = timer.Elapsed.TotalMilliseconds;
             Assert.Equal(1, runtime.InitializationCount);
-            await File.WriteAllTextAsync(Path.Combine(TestEnvironment.FindRoot(), "artifacts", "video-startup-performance.json"),
-                System.Text.Json.JsonSerializer.Serialize(new { WarmupMs = runtime.WarmupDuration.TotalMilliseconds, FirstUserFrameMs = firstFrameMs }));
         }
         using var canceled = new CancellationTokenSource(); canceled.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => runtime.CreateSessionAsync(640, 360, canceled.Token));

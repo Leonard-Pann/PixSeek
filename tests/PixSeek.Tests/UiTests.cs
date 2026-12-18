@@ -4,7 +4,6 @@ using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Media.Imaging;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
 using PixSeek.Controls;
@@ -63,13 +62,12 @@ public sealed partial class UiTests
         return window;
     }
 
-    private static void Capture(Window window, string name)
+    internal static void AssertRendered(Window window)
     {
         window.UpdateLayout();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         using var frame = window.CaptureRenderedFrame();
         Assert.NotNull(frame);
-        frame.Save(Path.Combine(TestEnvironment.FindRoot(), "artifacts", name + ".png"), PngBitmapEncoderOptions.Default);
     }
 
     [AvaloniaFact]
@@ -92,7 +90,7 @@ public sealed partial class UiTests
         )
         {
             vm.PageIndex = page;
-            Capture(window, $"pixseek-page-{page}");
+            AssertRendered(window);
         }
 
         var db = PixSeek.App.Services.GetRequiredService<LibraryDatabase>();
@@ -113,7 +111,7 @@ public sealed partial class UiTests
         window.MouseUp(point, MouseButton.Left);
         Assert.Equal(-1, list.SelectedIndex);
         Application.Current!.RequestedThemeVariant = ThemeVariant.Dark;
-        Capture(window, "pixseek-gallery-dark");
+        AssertRendered(window);
         Assert.Equal(ThemeVariant.Dark, window.ActualThemeVariant);
         await vm.RescanCommand.ExecuteAsync(null);
         vm.Library.Query = "un chat";
@@ -121,7 +119,7 @@ public sealed partial class UiTests
         Assert.NotEmpty(vm.Library.Cards);
         Assert.Equal("chelsea.png", vm.Library.Cards[0].FileName);
         await Task.Delay(100);
-        Capture(window, "pixseek-real-french-search");
+        AssertRendered(window);
         vm.Stop();
         window.Close();
     }
@@ -204,7 +202,7 @@ public sealed partial class UiTests
         Assert.Equal(1, vm.PageIndex);
         var dialog = window.GetVisualDescendants().OfType<CompressionDialogView>().Single();
         Assert.Same(window, TopLevel.GetTopLevel(dialog));
-        Capture(window, "pixseek-compression-folder");
+        AssertRendered(window);
         vm.Optimizer.CancelCommand.Execute(null);
         Assert.False(vm.IsCompressionDialogOpen);
         foreach (var card in vm.Library.Cards)
@@ -239,7 +237,7 @@ public sealed partial class UiTests
         vm.Optimizer.KeepOnlySmaller = false;
         vm.Optimizer.VideoCodec = "Conserver";
         Assert.Equal("original", vm.Optimizer.CurrentOptions.VideoCodec);
-        Capture(window, "pixseek-compression-selection-advanced");
+        AssertRendered(window);
         var destination = Path.Combine(PixSeek.App.Services.GetRequiredService<IPlatformPaths>().Data, "export de sélection");
         vm.Optimizer.Destination = destination;
         var original = await File.ReadAllBytesAsync(selected.Media.FullPath);
@@ -287,9 +285,7 @@ public sealed partial class UiTests
         var cache = services.GetRequiredService<PixSeek.Services.ImagePreviewCache>();
         await cache.ClearAsync();
         var card = vm.Library.Cards[0];
-        var watch = System.Diagnostics.Stopwatch.StartNew();
         await vm.Viewer.OpenAsync(vm.Library.Cards, card);
-        var coldMs = watch.Elapsed.TotalMilliseconds;
         window.UpdateLayout();
         await Task.Delay(60);
         Assert.True(vm.Viewer.IsOpen);
@@ -303,12 +299,10 @@ public sealed partial class UiTests
         var after = (anchor - new Point(photo.Translation.X, photo.Translation.Y)) / photo.Scale;
         Assert.InRange(Math.Abs(after.X - world.X) + Math.Abs(after.Y - world.Y), 0, .001);
         Assert.True(photo.Scale > 1);
-        Capture(window, "pixseek-viewer-photo");
+        AssertRendered(window);
         var originalBitmap = vm.Viewer.Image;
         await vm.Viewer.CloseCommand.ExecuteAsync(null);
-        watch.Restart();
         await vm.Viewer.OpenAsync(vm.Library.Cards, card);
-        var cachedMs = watch.Elapsed.TotalMilliseconds;
         Assert.Same(originalBitmap, vm.Viewer.Image);
         Assert.True(cache.CacheHits > 0);
         await Task.Delay(40);
@@ -336,13 +330,12 @@ public sealed partial class UiTests
         vm.Viewer.Muted = true;
         await Task.Delay(150);
         Assert.InRange(vm.Viewer.Position, 1800, 2600);
-        Capture(window, "pixseek-viewer-video");
+        AssertRendered(window);
         viewer.FindControl<Slider>("VideoSeek")!.Focus();
         window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
         await vm.Viewer.PendingLoad;
         Assert.False(vm.Viewer.IsVideo);
         await vm.Viewer.CloseCommand.ExecuteAsync(null);
-        await File.WriteAllTextAsync(Path.Combine(TestEnvironment.FindRoot(), "artifacts", "preview-performance.json"), System.Text.Json.JsonSerializer.Serialize(new { coldMs, cachedMs }));
         vm.Stop();
         window.Close();
     }
@@ -365,7 +358,7 @@ public sealed partial class UiTests
 
         vm.Settings.Language = vm.Settings.Languages.Single(l => l.Id == "en");
         await vm.Settings.PendingSave;
-        Capture(window, "pixseek-settings-en");
+        AssertRendered(window);
         var store = PixSeek.App.Services.GetRequiredService<SettingsStore>();
         Assert.Equal("en", store.Current.Language);
         vm.Settings.Theme = vm.Settings.Themes.Single(t => t.Id == "Sombre");

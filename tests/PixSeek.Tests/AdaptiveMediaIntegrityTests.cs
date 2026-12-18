@@ -198,7 +198,7 @@ public sealed class AdaptiveMediaIntegrityIntegrationTests(TestEnvironment e) : 
         var reference = source + ".reference.png"; var output = source + ".jxl";
         await e.Images.RunAsync([source, "-auto-orient", "-strip", reference]);
         await e.Runner.CheckedAsync(e.Tools.PathFor("cjxl"), [reference, output, "-d", "0", "-e", "3"]);
-        var plan = new CompressionPlan(".jxl", "cjxl", [], true, false) { CodecId = "jxl", Width = 240, Height = 320, NormalizesOrientation = true, ConvertsToSrgb = true };
+        var plan = new CompressionPlan(".jxl", "cjxl", [], true, false) { CodecId = "jxl", Width = 240, Height = 320, NormalizesOrientation = true };
         var request = new EncodingRequest(source, output, MediaType.Image, original, new() { KeepMetadata = false });
         var verifier = new CompressionVerificationService(e.Images, e.Probe, e.Video, e.Tools, e.Runner);
         var verified = await verifier.VerifyAsync(request, new PreparedCompressionPlan { Command = plan, SourceMetadata = original, ReferencePath = reference }, default);

@@ -18,7 +18,7 @@ public sealed class MediaEncoder : IMediaEncoder
     private readonly EncodingPerformanceEstimator _performance;
     private readonly PerceptualQualityEvaluator _evaluator;
     private readonly PhotoMetadataService _metadata;
-    public MediaEncoder(NativeTools tools, ProcessRunner runner, CompressionProfileResolver resolver, CompressionVerificationService verification,
+    public MediaEncoder(NativeTools tools, ProcessRunner runner, CompressionVerificationService verification,
         AdaptiveCompressionPlanner? planner = null, MediaAnalyzer? analyzer = null, EncodingPerformanceEstimator? performance = null,
         PerceptualQualityEvaluator? evaluator = null, PhotoMetadataService? metadata = null)
     {
@@ -26,9 +26,9 @@ public sealed class MediaEncoder : IMediaEncoder
         var images = new ImageMagickService(tools, runner);
         _metadata = metadata ?? new(tools, runner, images);
         _performance = performance ?? new(Path.Combine(tools.CacheDirectory, "encoding-performance-v2.json"));
-        _evaluator = evaluator ?? new(tools, runner, images);
+        _evaluator = evaluator ?? new(tools, runner);
         _analyzer = analyzer ?? new(images, new FfprobeService(tools, runner), _metadata);
-        _planner = planner ?? new(tools, runner, resolver, images, _metadata, _evaluator, _performance);
+        _planner = planner ?? new(tools, runner, images, _metadata, _evaluator, _performance);
     }
     public string Name => "Adaptive ImageMagick / libjxl / libavif / libheif / FFmpeg";
     public string CapabilitiesFingerprint => _tools.Capabilities?.Fingerprint ?? "";

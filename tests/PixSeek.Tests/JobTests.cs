@@ -18,7 +18,7 @@ public sealed class JobTests(TestEnvironment e) : IClassFixture<TestEnvironment>
 
         )
             await e.Images.RunAsync(["-size", "240x180", "gradient:navy-orange", Path.Combine(root, "même nom." + ext)]);
-        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        var service = new MediaCompressionService(e.Db, e.Encoder);
         var options = new CompressionOptions
         {
             KeepOnlySmaller = false
@@ -61,7 +61,7 @@ public sealed class JobTests(TestEnvironment e) : IClassFixture<TestEnvironment>
         File.Copy(source, other);
         var original = await File.ReadAllBytesAsync(source);
         var destination = Path.Combine(e.Work, "Mes exports");
-        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        var service = new MediaCompressionService(e.Db, e.Encoder);
         using var control = new JobControl();
         var report = await service.RunAsync(root, new CompressionOptions { KeepOnlySmaller = false }, control, new ImmediateProgress<WorkProgress>(_ =>
         {

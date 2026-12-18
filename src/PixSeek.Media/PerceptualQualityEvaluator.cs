@@ -1,74 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using PixSeek.Core;
 
 namespace PixSeek.Media;
 
 /// <summary>Full-reference SDR measurements. Scores are product heuristics; sampling is never a transparency certificate.</summary>
-public sealed class PerceptualQualityEvaluator(NativeTools tools, ProcessRunner runner, ImageMagickService images)
+public sealed class PerceptualQualityEvaluator(NativeTools tools, ProcessRunner runner)
 {
-    public async Task<PerceptualQualityReport> EvaluateImageAsync(string reference, string candidate, MediaMetadata source,
-        QualityTargets targets, string workspace, bool lossless, CancellationToken ct)
-    {
-        var id = Guid.NewGuid().ToString("N");
-        var decoded = Path.Combine(workspace, "decoded-" + id + ".png");
-        var identify = await images.IdentifyAsync(reference, ct);
-        await images.RunAsync([candidate, "-auto-orient", "-filter", "Lanczos", "-resize", $"{identify.Width}x{identify.Height}!", "-depth", source.Technical.BitDepth <= 8 ? "8" : "16", decoded], ct);
-        if (source.HasAlpha)
-        {
-            var before = (await images.RunAsync([reference, "-alpha", "extract", "-format", "%#", "info:"], ct)).Trim();
-            var after = (await images.RunAsync([decoded, "-alpha", "extract", "-format", "%#", "info:"], ct)).Trim();
-            if (before != after) return Failed("Alpha", "Le canal alpha a changé.");
-        }
-        if (lossless)
-        {
-            var exact = await images.PixelSignatureAsync(reference, ct) == await images.PixelSignatureAsync(decoded, ct);
-            return new() { Metric = "decoded-pixel-signature", Version = "ImageMagick", Score = exact ? 100 : 0, MinimumWindowScore = exact ? 100 : 0, Passed = exact, Details = exact ? "Pixels décodés identiques." : "Les pixels du candidat sans perte ont changé." };
-        }
-        if (tools.Capabilities?.ImageMetrics != true || (targets.Butteraugli != null && tools.Capabilities.Butteraugli != true))
-            return Failed("SSIMULACRA2", "Métrique photo requise indisponible ; aucune substitution silencieuse.");
-        var scores = new List<double>();
-        var butter = new List<double>();
-        foreach (var background in source.HasAlpha ? new[] { "black", "white" } : new[] { "" })
-        {
-            var refRender = reference;
-            var outRender = decoded;
-            if (background.Length > 0)
-            {
-                refRender = Path.Combine(workspace, "reference-" + background + id + ".png");
-                outRender = Path.Combine(workspace, "candidate-" + background + id + ".png");
-                await images.RunAsync([reference, "-background", background, "-alpha", "remove", "-alpha", "off", refRender], ct);
-                await images.RunAsync([decoded, "-background", background, "-alpha", "remove", "-alpha", "off", outRender], ct);
-            }
-            var score = ParseSingleScore(await runner.CheckedAsync(tools.PathFor("ssimulacra2"), [refRender, outRender], ct, timeout: TimeSpan.FromMinutes(5)));
-            scores.Add(score);
-            var cropScores = new List<double>();
-            foreach (var crop in ImageWindows(identify.Width, identify.Height))
-            {
-                var r = Path.Combine(workspace, "crop-reference-" + id + ".png");
-                var d = Path.Combine(workspace, "crop-candidate-" + id + ".png");
-                await images.RunAsync([refRender, "-crop", crop, "+repage", r], ct);
-                await images.RunAsync([outRender, "-crop", crop, "+repage", d], ct);
-                cropScores.Add(ParseSingleScore(await runner.CheckedAsync(tools.PathFor("ssimulacra2"), [r, d], ct, timeout: TimeSpan.FromMinutes(5))));
-            }
-            scores.AddRange(cropScores.Select(s => s + targets.ImageScore - targets.ImageWindowScore));
-            if (targets.Butteraugli != null)
-            {
-                var result = await runner.RunAsync(tools.PathFor("butteraugli"), [refRender, outRender], ct, timeout: TimeSpan.FromMinutes(5));
-                if (result.ExitCode != 0) throw new InvalidDataException("Butteraugli : " + result.StandardError);
-                butter.Add(ParseSingleScore(result.StandardOutput));
-            }
-        }
-        var allPassed = scores.All(s => s >= targets.ImageScore) && (butter.Count == 0 || butter.Max() <= targets.Butteraugli);
-        return new()
-        {
-            Metric = "SSIMULACRA2" + (butter.Count > 0 ? "+Butteraugli" : ""), Version = tools.Capabilities.Fingerprint,
-            Passed = allPassed, Score = scores[0], MinimumWindowScore = scores.Skip(1).DefaultIfEmpty(scores[0]).Min() - targets.ImageScore + targets.ImageWindowScore,
-            Butteraugli = butter.Count == 0 ? null : butter.Max(), Details = "Image entière et fenêtres natives ; seuils heuristiques versionnés."
-        };
-    }
-
     public async Task<PerceptualQualityReport> EvaluateVideoWindowAsync(string reference, string candidate, MediaMetadata source,
         double referenceStart, double candidateStart, double duration, QualityTargets targets, string workspace, CancellationToken ct)
     {
@@ -137,20 +75,6 @@ public sealed class PerceptualQualityEvaluator(NativeTools tools, ProcessRunner 
         }).Where(double.IsFinite).Order().ToArray();
         if (scores.Length == 0) throw new InvalidDataException("VMAF n'a produit aucune mesure.");
         return (scores.Average(), scores[Math.Max(0, (int)Math.Ceiling(scores.Length * .05) - 1)], scores.Length);
-    }
-    public static double ParseSingleScore(string output)
-    {
-        foreach (var line in output.Split('\n'))
-            if (double.TryParse(line.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var score) && double.IsFinite(score)) return score;
-        var match = Regex.Match(output, @"(?im)^(?:butteraugli(?: distance)?|score)\s*[:=]\s*([-+]?\d+(?:\.\d+)?)");
-        if (match.Success) return double.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
-        throw new InvalidDataException("La métrique n'a pas produit de score valide.");
-    }
-    public static IReadOnlyList<string> ImageWindows(int width, int height)
-    {
-        var w = Math.Min(512, width); var h = Math.Min(512, height);
-        return new[] { ((width - w) / 2, (height - h) / 2), ((width - w) / 4, (height - h) / 4), (3 * (width - w) / 4, (height - h) / 4), ((width - w) / 4, 3 * (height - h) / 4), (3 * (width - w) / 4, 3 * (height - h) / 4) }
-            .Distinct().Select(p => $"{w}x{h}+{p.Item1}+{p.Item2}").ToArray();
     }
     public static (int Width, int Height) EvaluationSize(MediaMetadata source)
     {

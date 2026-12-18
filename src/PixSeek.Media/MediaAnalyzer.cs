@@ -16,8 +16,9 @@ public sealed class MediaAnalyzer(ImageMagickService images, FfprobeService prob
             ["pixseek:metadata_complete"] = snapshot.Complete ? "true" : "false"
         };
         if (snapshot.Issue != null) values["pixseek:metadata_issue"] = snapshot.Issue;
-        var hasGainMap = values.Any(p => p.Key.Contains("GainMap", StringComparison.OrdinalIgnoreCase) || p.Value.Contains("gainmap", StringComparison.OrdinalIgnoreCase));
-        var hasAuxiliary = hasGainMap || values.Any(p => p.Key.Contains("Auxiliary", StringComparison.OrdinalIgnoreCase) ||
+        var hasGainMap = values.Any(p => p.Key.Contains("GainMap", StringComparison.OrdinalIgnoreCase) || p.Value.Contains("gainmap", StringComparison.OrdinalIgnoreCase)) ||
+            values.GetValueOrDefault("QuickTime:CompatibleBrands", "").Contains("\"tmap\"", StringComparison.Ordinal);
+        var hasAuxiliary = hasGainMap || values.Any(p => (p.Key.Contains("Auxiliary", StringComparison.OrdinalIgnoreCase) && !p.Key.EndsWith(":AuxiliaryLens", StringComparison.OrdinalIgnoreCase)) ||
             p.Key.Contains("DepthMap", StringComparison.OrdinalIgnoreCase) || p.Key.Contains("MPImage2", StringComparison.OrdinalIgnoreCase) ||
             (p.Key.EndsWith(":NumberOfImages", StringComparison.OrdinalIgnoreCase) && int.TryParse(p.Value, out var count) && count > 1));
         var transfer = Find(values, "TransferCharacteristics");

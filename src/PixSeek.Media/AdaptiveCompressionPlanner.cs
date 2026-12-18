@@ -5,7 +5,7 @@ namespace PixSeek.Media;
 
 /// <summary>Bounded independent trials from the source; never a chain of lossy generations.</summary>
 public sealed class AdaptiveCompressionPlanner(
-    NativeTools tools, ProcessRunner runner, CompressionProfileResolver resolver, ImageMagickService images,
+    NativeTools tools, ProcessRunner runner, ImageMagickService images,
     PhotoMetadataService metadata, PerceptualQualityEvaluator evaluator, EncodingPerformanceEstimator performance)
 {
     public async Task<PreparedCompressionPlan> PrepareAsync(EncodingRequest request, string workspace,
@@ -14,7 +14,7 @@ public sealed class AdaptiveCompressionPlanner(
         var codec = CompressionCodecs.Normalize(request.MediaType == MediaType.Image ? request.Options.ImageCodec : request.Options.VideoCodec);
         if (codec == "original") return Skipped(request, "Keep original : aucune transformation, y compris audio et métadonnées.");
         if (UnsupportedReason(request.Metadata, request.MediaType) is { } unsupported) return Skipped(request, unsupported);
-        var caps = tools.Capabilities ?? throw new InvalidOperationException("Diagnostics des encodeurs requis.");
+        _ = tools.Capabilities ?? throw new InvalidOperationException("Diagnostics des encodeurs requis.");
         Directory.CreateDirectory(workspace);
         return request.MediaType == MediaType.Image
             ? await PhotoAsync(request, codec, workspace, progress, ct, checkpoint)
@@ -41,15 +41,15 @@ public sealed class AdaptiveCompressionPlanner(
         CancellationToken ct, Func<CancellationToken, Task>? checkpoint)
     {
         if (codec != "auto") return await ManualPhotoAsync(r, codec, workspace, ct);
-        var backend = new DesktopPhotoCompressionBackend(r, tools, runner, images, metadata, resolver);
+        var backend = new DesktopPhotoCompressionBackend(r, tools, runner, images, metadata);
         var mode = PhotoCompressionPolicy.ModeForQuality(r.Options.ImageAutoQuality);
         var outcome = await new PhotoCompressionEngine().CompressAsync(backend, r.SourcePath, workspace, mode,
             new Progress<PhotoSearchProgress>(p => progress.Report(new(.06 + .24 * p.Attempt / p.Maximum,
                 p.Final ? "Encodage et validation de la photo entière" : $"Recherche de qualité · essai {p.Attempt}/{p.Maximum}")
                 { Phase = p.Final ? "Quality" : "Search", EstimatedRemaining = TimeSpan.FromSeconds(Math.Max(0, (p.Budget - p.Elapsed).TotalSeconds)) })), ct, checkpoint);
         if (outcome.Candidate is not { } candidate)
-            return Skipped(r, "Original conservé : aucun candidat ne satisfait les seuils de qualité et de gain. " +
-                outcome.StopReason + (outcome.Issues.Count > 0 ? " · " + string.Join(" ; ", outcome.Issues) : ""));
+            return Skipped(r, outcome.Issues.Count == 0 ? outcome.StopReason
+                : $"Original conservé ({outcome.Trials.Count} essai(s), {outcome.StopReason}). " + string.Join(" · ", outcome.Issues));
         var command = backend.Command(candidate);
         return new()
         {
@@ -77,7 +77,7 @@ public sealed class AdaptiveCompressionPlanner(
         var reference = reversible ? r.SourcePath : Path.Combine(workspace, "reference.png");
         if (!reversible) await images.RunAsync([r.SourcePath, "-auto-orient", "-depth", r.Metadata.Technical.BitDepth <= 8 ? "8" : "16", reference], ct);
         var normalized = reversible ? r.Metadata : await images.IdentifyAsync(reference, ct);
-        var command = resolver.Create(r, encoder, q, normalized.Width, normalized.Height,
+        var command = CompressionProfileResolver.Create(r, encoder, q, normalized.Width, normalized.Height,
             codec == "png" || (codec == "jxl" && q == 0), reversible);
         var output = Path.Combine(workspace, "photo-manual" + command.Extension);
         await RunAsync(command, reference, output, ct);
@@ -91,23 +91,26 @@ public sealed class AdaptiveCompressionPlanner(
     {
         var clock = Stopwatch.StartNew();
         var automatic = codec == "auto";
-        var budget = AdaptiveCompressionPolicy.Budget(r.Metadata, MediaType.Video).TotalSeconds;
+        var budget = AdaptiveCompressionPolicy.VideoBudget(r.Metadata).TotalSeconds;
         var searchBudget = Math.Max(2, budget * .1);
         var caps = tools.Capabilities!;
         var targets = AdaptiveCompressionPolicy.Targets(r.Options.VideoAutoQuality);
         var reasons = new List<string>();
         var all = caps.Encoders.Where(e => e.Available && e.Tool == "ffmpeg" && e.CodecId is "av1" or "hevc" or "h264" or "vp9").ToArray();
-        var selected = automatic ? all.Where(e => Compatible(e, r.Metadata)).OrderBy(e => performance.Estimate(e, r.Metadata, MediaType.Video, r.Metadata.Width, r.Metadata.Height, caps.Fingerprint) <= budget ? 0 : 1)
-            .ThenBy(e => performance.Estimate(e, r.Metadata, MediaType.Video, r.Metadata.Width, r.Metadata.Height, caps.Fingerprint) <= budget ? Priority(e, r.Metadata) : 100 + performance.Estimate(e, r.Metadata, MediaType.Video, r.Metadata.Width, r.Metadata.Height, caps.Fingerprint))
-            .GroupBy(e => e.CodecId).Select(g => g.First()).Take(2).ToArray()
-            : all.Where(e => e.CodecId == codec && (r.Options.VideoEncoderId == null || e.Id == r.Options.VideoEncoderId)).OrderByDescending(e => e.Hardware).Take(1).ToArray();
-        selected = selected.Where(e => Compatible(e, r.Metadata)).ToArray();
+        var selected = automatic
+            ? all.Where(e => Compatible(e, r.Metadata))
+                .Select(e => (Encoder: e, Seconds: performance.Estimate(e, r.Metadata, MediaType.Video, r.Metadata.Width, r.Metadata.Height, caps.Fingerprint)))
+                .OrderBy(x => x.Seconds <= budget ? 0 : 1)
+                .ThenBy(x => x.Seconds <= budget ? Priority(x.Encoder) : 100 + x.Seconds)
+                .GroupBy(x => x.Encoder.CodecId).Select(g => g.First().Encoder).Take(2).ToArray()
+            : all.Where(e => e.CodecId == codec && (r.Options.VideoEncoderId == null || e.Id == r.Options.VideoEncoderId))
+                .OrderByDescending(e => e.Hardware).Take(1).Where(e => Compatible(e, r.Metadata)).ToArray();
         if (!automatic)
         {
             if (selected.Length == 0) return Skipped(r, "Codec/backend demandé absent ou incompatible avec la profondeur et la chroma source.");
             var e = selected[0];
             if (r.Options.VideoRateControl is { } mode && mode != e.RateControl) return Skipped(r, "Le contrôle natif enregistré ne correspond pas au backend ; aucune conversion numérique implicite.");
-            var command = resolver.Create(r, e, r.Options.VideoNativeQuality ?? r.Options.Crf ?? e.DefaultQuality, r.Metadata.Width, r.Metadata.Height);
+            var command = CompressionProfileResolver.Create(r, e, r.Options.VideoNativeQuality ?? r.Options.Crf ?? e.DefaultQuality, r.Metadata.Width, r.Metadata.Height);
             return new() { Command = command, IsAutomatic = false, SourceMetadata = r.Metadata, Reason = "Codec, backend et qualité native imposés ; définition native.", EstimatedSeconds = performance.Estimate(e, r.Metadata, MediaType.Video, command.Width, command.Height, caps.Fingerprint) };
         }
         var candidates = new List<CompressionCandidate>();
@@ -118,7 +121,7 @@ public sealed class AdaptiveCompressionPlanner(
             if (attempts >= 6) return null;
             await Checkpoint(checkpoint, ct);
             var number = attempts++;
-            var command = resolver.Create(r, encoder, quality, width, height, copyVideo: copy);
+            var command = CompressionProfileResolver.Create(r, encoder, quality, width, height, copyVideo: copy);
             var reports = new List<PerceptualQualityReport>();
             double encodingSeconds = 0, metricSeconds = 0, measuredDuration = 0; long bytes = 0;
             progress.Report(new(.08 + attempts * .045, $"Essai {encoder.Id} · {width}×{height} · {encoder.QualityName} {CompressionProfileResolver.Number(quality)}") { Phase = "Search" });
@@ -193,7 +196,7 @@ public sealed class AdaptiveCompressionPlanner(
         }
         return CompressionCandidateSelection.Select(candidates, budget)?.Plan ?? Skipped(r, reasons.Count > 0 ? string.Join(" ; ", reasons.Distinct()) : "Aucun candidat vidéo ne satisfait les objectifs.");
     }
-    private static int Priority(EncoderDescriptor encoder, MediaMetadata source) => (encoder.CodecId switch { "av1" => 0, "hevc" => 10, "h264" => 20, _ => 30 }) + (encoder.Hardware ? 0 : 5);
+    private static int Priority(EncoderDescriptor encoder) => (encoder.CodecId switch { "av1" => 0, "hevc" => 10, "h264" => 20, _ => 30 }) + (encoder.Hardware ? 0 : 5);
     private static bool Compatible(EncoderDescriptor encoder, MediaMetadata media)
     {
         try { _ = CompressionProfileResolver.SelectPixelFormat(encoder, media); return true; }

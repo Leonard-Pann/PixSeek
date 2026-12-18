@@ -14,7 +14,7 @@ public sealed class CompressionTests(TestEnvironment e) : IClassFixture<TestEnvi
             await e.Images.RunAsync(["-size", "120x80", "gradient:navy-orange", Path.Combine(input, "image" + ext)]);
         await File.WriteAllTextAsync(Path.Combine(input, "image.jxl"), "Undecodable original to copy");
         await File.WriteAllTextAsync(Path.Combine(input, "image (2).jxl"), "Another original to copy");
-        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        var service = new MediaCompressionService(e.Db, e.Encoder);
         using var control = new JobControl();
         var report = await service.RunAsync(input, new() { ImageCodec = "jxl", ImageNativeQuality = 0, KeepOnlySmaller = false }, control,
             new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
@@ -44,7 +44,7 @@ public sealed class CompressionTests(TestEnvironment e) : IClassFixture<TestEnvi
         var sources = Directory.GetFiles(input, "*", SearchOption.AllDirectories);
         var hashes = new Dictionary<string, string>();
         foreach (var file in sources) hashes[file] = await OriginalMediaExporter.HashAsync(file);
-        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        var service = new MediaCompressionService(e.Db, e.Encoder);
         using var control = new JobControl(); var quality = AdaptiveCompressionPolicy.PresetQuality(preset);
         var report = await service.RunAsync(input, new() { Preset = preset, ImageAutoQuality = quality, VideoAutoQuality = quality }, control,
             new ImmediateProgress<WorkProgress>(_ => { }), destinationDirectory: output);
@@ -70,7 +70,7 @@ public sealed class CompressionTests(TestEnvironment e) : IClassFixture<TestEnvi
         Directory.CreateDirectory(input);
         await e.Images.RunAsync(["-size", "120x80", "gradient:navy-orange", Path.Combine(input, "a.bmp")]);
         await File.WriteAllTextAsync(Path.Combine(input, "b.jpg"), "Corrupt source");
-        var service = new MediaCompressionService(e.Db, e.Images, e.Probe, e.Encoder, new(e.Tools));
+        var service = new MediaCompressionService(e.Db, e.Encoder);
         using var control = new JobControl(); var deleted = false;
         var report = await service.RunAsync(input, new() { ImageCodec = "jxl", ImageNativeQuality = 0, KeepOnlySmaller = false }, control,
             new ImmediateProgress<WorkProgress>(p =>

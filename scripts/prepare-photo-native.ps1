@@ -55,7 +55,7 @@ try {
         $build = Join-Path $root ('build/android-' + $abi)
         & $CMake -S native/photo -B $build -G Ninja "-DCMAKE_MAKE_PROGRAM=$Ninja" "-DCMAKE_TOOLCHAIN_FILE=$Ndk/build/cmake/android.toolchain.cmake" "-DANDROID_ABI=$abi" -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release "-DPIXSEEK_JXL_SOURCE=$source" "-DPIXSEEK_PHOTO_TRACE=$($Diagnostics ? 'ON' : 'OFF')"
         if ($LASTEXITCODE) { throw "Native configuration failed: $abi" }
-        & $CMake --build $build --target pixseekphoto pixseekphoto_probe -j $Jobs
+        & $CMake --build $build --target pixseekphoto -j $Jobs
         if ($LASTEXITCODE) { throw "Native build failed: $abi" }
         $destination = (New-Item -ItemType Directory -Path "runtimes/android/$abi" -Force).FullName
         Copy-Item -LiteralPath (Join-Path $build libpixseekphoto.so) -Destination $destination -Force
@@ -70,7 +70,6 @@ try {
     foreach ($entry in @(@('brotli','LICENSE'),@('highway','LICENSE'),@('libjpeg-turbo','LICENSE.md'),@('libpng','LICENSE'),@('skcms','LICENSE'),@('zlib','LICENSE'))) {
         Copy-Item -LiteralPath (Join-Path $source ('third_party/' + $entry[0] + '/' + $entry[1])) -Destination (Join-Path $licenses ($entry[0] + '.txt')) -Force
     }
-    Copy-Item tools/binaries/photo-native.lock.json $licenses -Force
     $apngSource = [IO.File]::ReadAllText((Join-Path $source lib/extras/dec/apng.cc))
     $licenseStart = $apngSource.IndexOf('/* APNG Disassembler 2.8')
     $licenseEnd = $apngSource.IndexOf('*/', $licenseStart) + 2

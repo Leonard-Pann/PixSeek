@@ -38,7 +38,7 @@ public sealed class TestEnvironment : IAsyncLifetime
         Images = new(Tools, Runner);
         Probe = new(Tools, Runner);
         Video = new(Tools, Runner);
-        Encoder = new(Tools, Runner, new(Tools), new(Images, Probe, Video, Tools, Runner));
+        Encoder = new(Tools, Runner, new(Images, Probe, Video, Tools, Runner));
     }
 
     public async Task<string> ImageAsync(string name = "photo avec accents é.png", string color = "red")

@@ -27,23 +27,19 @@ public sealed partial class UiTests
         var vm = services.GetRequiredService<MainViewModel>();
         var window = Open(vm);
         var realViewportWait = vm.WaitForInitialGalleryAsync!;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        double viewportMs = -1;
+        var viewportReady = false;
         vm.WaitForInitialGalleryAsync = async token =>
         {
             await realViewportWait(token);
             Assert.Null(services.GetRequiredService<NativeTools>().Capabilities);
             Assert.True(vm.ToolPreparation.IsCompleted);
-            viewportMs = clock.Elapsed.TotalMilliseconds;
+            viewportReady = true;
         };
         try
         {
             await vm.InitializeAsync().WaitAsync(TimeSpan.FromSeconds(15));
             Assert.False(vm.IsPreparingLibrary);
-            Assert.True(viewportMs >= 0);
-            await File.WriteAllTextAsync(Path.Combine(TestEnvironment.FindRoot(), "artifacts", "startup-first-viewport.json"),
-                System.Text.Json.JsonSerializer.Serialize(new { FirstCachedPhotoViewportMs = viewportMs,
-                    Scope = "Headless InitializeAsync, isolated library with one public cached photo; excludes process launch" }));
+            Assert.True(viewportReady);
             vm.ShowCompression([]);
             Assert.True(vm.IsCompressionDialogOpen);
             Assert.False(vm.IsPreparingLibrary);
@@ -114,7 +110,7 @@ public sealed partial class UiTests
             foreach (var theme in new[] { ThemeVariant.Light, ThemeVariant.Dark })
             {
                 Application.Current!.RequestedThemeVariant = theme;
-                Capture(window, "pixseek-startup-" + theme.Key);
+                AssertRendered(window);
                 Assert.Equal(theme, overlay.ActualThemeVariant);
             }
             var uiTick = false;
@@ -127,7 +123,7 @@ public sealed partial class UiTests
             Assert.False(overlay.IsVisible);
             Assert.True(vm.IsLibraryInteractive);
             var gallery = window.GetVisualDescendants().OfType<MediaGallery>().Single();
-            // Screenshot rendering under full-suite load can consume the bounded viewport wait.
+            // Rendering under full-suite load can consume the bounded viewport wait.
             await UntilAsync(() => gallery.GetVisualDescendants().OfType<AsyncThumbnail>().Any(t => t.Source != null), 10000);
             Assert.Contains(gallery.GetVisualDescendants().OfType<AsyncThumbnail>(), t => t.Source != null);
             Assert.True(gallery.GetVisualDescendants().OfType<AsyncThumbnail>().Count() < vm.Library.Cards.Count);

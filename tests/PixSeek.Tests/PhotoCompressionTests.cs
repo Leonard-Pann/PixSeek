@@ -7,6 +7,16 @@ namespace PixSeek.Tests;
 public sealed class PhotoCompressionPolicyTests
 {
     [Fact]
+    public void TiffFloatResolutionAllowsOnlyRoundingNoise()
+    {
+        var source = PhotoMetadataService.ParseExifToolJson("""[{"File:FileType":"TIFF","IFD0:ResolutionUnit":3,"IFD0:XResolution":28.34000016,"IFD0:YResolution":28.34000016}]""");
+        var result = PhotoMetadataService.ParseExifToolJson("""[{"IFD0:ResolutionUnit":3,"IFD0:XResolution":28.34,"IFD0:YResolution":28.34}]""");
+        PhotoMetadataService.ValidateSnapshot(source, result, "jxl", true);
+        var changed = result.Values.ToDictionary();
+        changed["IFD0:XResolution"] = "28.33";
+        Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(source, result with { Values = changed }, "jxl", true));
+    }
+    [Fact]
     public void ContainerColourFieldsDoNotHideDescriptiveGammaMetadata()
     {
         var source = PhotoMetadataService.ParseExifToolJson("[{\"PNG:Gamma\":0.45455,\"PNG:WhitePointX\":0.3127}]");
@@ -15,13 +25,13 @@ public sealed class PhotoCompressionPolicyTests
         Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(descriptive, PhotoMetadataService.ParseExifToolJson("[{}]"), "jxl", true));
     }
     [Theory]
-    [InlineData(PhotoCodec.Jxl, CompressionPreset.PerceptualLossless, .5, 18, 3)]
-    [InlineData(PhotoCodec.Jxl, CompressionPreset.Quality, 1, 9, 4)]
-    [InlineData(PhotoCodec.Jxl, CompressionPreset.BestCompression, 2, 18, 5)]
-    [InlineData(PhotoCodec.Avif, CompressionPreset.PerceptualLossless, 85, 18, 3)]
+    [InlineData(PhotoCodec.Jxl, CompressionPreset.PerceptualLossless, 1, 18, 4)]
+    [InlineData(PhotoCodec.Jxl, CompressionPreset.Quality, 2, 18, 4)]
+    [InlineData(PhotoCodec.Jxl, CompressionPreset.BestCompression, 3, 20, 5)]
+    [InlineData(PhotoCodec.Avif, CompressionPreset.PerceptualLossless, 85, 18, 4)]
     [InlineData(PhotoCodec.Avif, CompressionPreset.Quality, 70, 13.5, 4)]
     [InlineData(PhotoCodec.Avif, CompressionPreset.BestCompression, 60, 9, 5)]
-    [InlineData(PhotoCodec.Heif, CompressionPreset.PerceptualLossless, 65, 9, 3)]
+    [InlineData(PhotoCodec.Heif, CompressionPreset.PerceptualLossless, 65, 9, 4)]
     [InlineData(PhotoCodec.Heif, CompressionPreset.Quality, 50, 9, 4)]
     [InlineData(PhotoCodec.Heif, CompressionPreset.BestCompression, 45, 18, 5)]
     public void DefaultsFollowTheUpdatedAlgorithm(PhotoCodec codec, CompressionPreset mode, double initial, double seconds, int attempts)
@@ -31,12 +41,53 @@ public sealed class PhotoCompressionPolicyTests
         Assert.Equal(codec == PhotoCodec.Jxl ? 1.5 : 8, s.Step);
     }
     [Fact]
-    public void DistinctSearchSelectionAndFinalThresholdsArePreserved()
+    public void OnlyTechnicalHeadersMayDisappearAndPhysicalResolutionSurvives()
     {
-        var p = PhotoCompressionPolicy.Settings(PhotoCodec.Jxl, CompressionPreset.PerceptualLossless);
-        Assert.Equal((88.5, 85.45, 85, 90, 84), (p.WholeSearchScore, p.RegionSearchScore, p.RegionSelectionScore, p.WholeFinalScore, p.RegionFinalScore));
-        var q = PhotoCompressionPolicy.Settings(PhotoCodec.Jxl, CompressionPreset.Quality);
-        Assert.Equal((81.15, 74.12, 75, 80, 74), (q.WholeSearchScore, q.RegionSearchScore, q.RegionSelectionScore, q.WholeFinalScore, q.RegionFinalScore));
+        var source = PhotoMetadataService.ParseExifToolJson("""
+            [{"JFIF:JFIFVersion":"1 1","JFIF:ResolutionUnit":1,"JFIF:XResolution":300,"JFIF:YResolution":300,
+              "RIFF:VP8Version":0,"IFD0:FillOrder":1,"QuickTime:MajorBrand":"avif","QuickTime:Artist":"Auteur"}]
+            """);
+        var target = PhotoMetadataService.ParseExifToolJson("""
+            [{"IFD0:ResolutionUnit":2,"IFD0:XResolution":300,"IFD0:YResolution":300,"QuickTime:Artist":"Auteur"}]
+            """);
+        PhotoMetadataService.ValidateSnapshot(source, target, "jxl", true);
+        foreach (var tag in new[] { "IFD0:XResolution", "QuickTime:Artist" })
+        {
+            var reduced = target.Values.ToDictionary();
+            reduced.Remove(tag);
+            Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(source, target with { Values = reduced }, "jxl", true));
+        }
+    }
+    [Fact]
+    public void SeparatePngModificationTimesMustBothSurvive()
+    {
+        var src = PhotoMetadataService.ParseExifToolJson("""[{"PNG:ModifyDate":"2026:12:17 00:58:03","PNG:Datemodify":"2026-12-17T00:58:02+00:00"}]""");
+        var dst = PhotoMetadataService.ParseExifToolJson("""[{"IFD0:ModifyDate":"2026:12:17 00:58:03","XMP-xmp:ModifyDate":"2026:12:17 00:58:02+00:00"}]""");
+        PhotoMetadataService.ValidateSnapshot(src, dst, "jxl", true);
+        var missing = PhotoMetadataService.ParseExifToolJson("""[{"XMP-xmp:ModifyDate":"2026:12:17 00:58:02+00:00"}]""");
+        Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(src, missing, "jxl", true));
+    }
+
+    [Fact]
+    public void PngDensityMustRoundTripToTheSameIntegerPixelsPerMeter()
+    {
+        var src = PhotoMetadataService.ParseExifToolJson("""[{"PNG-pHYs:PixelUnits":1,"PNG-pHYs:PixelsPerUnitX":11811,"PNG-pHYs:PixelsPerUnitY":11811}]""");
+        var dst = PhotoMetadataService.ParseExifToolJson("""[{"IFD0:ResolutionUnit":2,"IFD0:XResolution":299.9994001,"IFD0:YResolution":300}]""");
+        PhotoMetadataService.ValidateSnapshot(src, dst, "jxl", true);
+        var changed = dst.Values.ToDictionary();
+        changed["IFD0:XResolution"] = "299";
+        Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(src, dst with { Values = changed }, "jxl", true));
+    }
+
+    [Fact]
+    public void PngTimestampsRequireAnEquivalentPortableValue()
+    {
+        var src = PhotoMetadataService.ParseExifToolJson("""[{"PNG:Datecreate":"2026-10-30T16:12:37+00:00"}]""");
+        var dst = PhotoMetadataService.ParseExifToolJson("""[{"XMP-xmp:CreateDate":"2026:10:30 16:12:37+00:00"}]""");
+        PhotoMetadataService.ValidateSnapshot(src, dst, "jxl", true);
+        Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(src, new() { Complete = true }, "jxl", true));
+        var conflict = PhotoMetadataService.ParseExifToolJson("""[{"PNG:Datecreate":"2026-10-30T16:12:37+00:00","XMP-xmp:CreateDate":"2000:01:01 00:00:00"}]""");
+        Assert.Throws<InvalidDataException>(() => PhotoMetadataService.ValidateSnapshot(conflict, dst, "jxl", true));
     }
     [Theory]
     [InlineData(1_000_000, 1)] [InlineData(1_000_001, 2)] [InlineData(3_000_000, 2)]
@@ -78,17 +129,20 @@ public sealed class PhotoCompressionPolicyTests
     [Fact]
     public void BothGainConditionsAreRequired()
     {
-        var s = PhotoCompressionPolicy.Settings(PhotoCodec.Jxl, CompressionPreset.Quality);
-        Assert.False(PhotoCompressionPolicy.EnoughGain(100_000, 75_000, s));
-        Assert.False(PhotoCompressionPolicy.EnoughGain(1_000_000, 950_000, s));
-        Assert.True(PhotoCompressionPolicy.EnoughGain(1_000_000, 900_000, s));
+        foreach (var mode in Enum.GetValues<CompressionPreset>().Distinct())
+        {
+            var s = PhotoCompressionPolicy.Settings(PhotoCodec.Jxl, mode);
+            Assert.False(PhotoCompressionPolicy.EnoughGain(40_000, 36_000, s));
+            Assert.False(PhotoCompressionPolicy.EnoughGain(1_000_000, 951_000, s));
+            Assert.True(PhotoCompressionPolicy.EnoughGain(44_064, 30_000, s));
+        }
     }
 }
 
 public sealed class PhotoCompressionEngineTests
 {
     [Fact]
-    public async Task WholeImageCandidatesAreReusedAndFinalThresholdIsIndependentFromSearch()
+    public async Task WholeImageCandidatesAreReusedAndTheSmallestValidFileWins()
     {
         var fake = new Backend();
         fake.Session.Score = n => n == 1 ? 80.5 : 85;
@@ -99,36 +153,53 @@ public sealed class PhotoCompressionEngineTests
         Assert.True(fake.Session.Disposed);
     }
     [Fact]
-    public async Task AWholeImageThatPassesOnlyTheSearchTargetIsRejected()
+    public async Task AWholeImageBelowThresholdIsRejected()
     {
-        var fake = new Backend(); fake.Session.Score = _ => 89;
+        var fake = new Backend(); fake.Session.Score = _ => 87.9;
         var result = await Run(fake, CompressionPreset.PerceptualLossless);
-        Assert.Null(result.Candidate); Assert.Equal(3, result.Trials.Count);
+        Assert.Null(result.Candidate); Assert.Equal(4, result.Trials.Count);
+        Assert.Contains("SSIMULACRA2", Assert.Single(result.Issues));
     }
     [Fact]
-    public async Task RegionalSelectionUses75EvenThoughTheQualitySearchTargetIs7412()
+    public async Task PassingRegionalSearchIsEligibleForFullValidation()
     {
         var fake = new Backend(); fake.Session.Source = new(2000, 1000, 1_000_000, false); fake.Session.Score = _ => 74.5;
         var result = await Run(fake, CompressionPreset.Quality);
-        Assert.Null(result.Candidate); Assert.Equal(0, fake.Session.FullCalls); Assert.Equal(4, result.Trials.Count);
+        Assert.NotNull(result.Candidate); Assert.Equal(1, fake.Session.FullCalls); Assert.Equal(4, result.Trials.Count);
     }
-    [Fact]
-    public async Task JpegLosslessDoesNotConsumeAnOptimizationAttempt()
+    [Theory]
+    [InlineData(CompressionPreset.PerceptualLossless, 4)]
+    [InlineData(CompressionPreset.Quality, 4)]
+    [InlineData(CompressionPreset.BestCompression, 5)]
+    public async Task JpegLosslessDoesNotConsumeAnOptimizationAttempt(CompressionPreset mode, int attempts)
     {
         var fake = new Backend(); fake.Session.Source = new(800, 600, 1_000_000, true);
-        var result = await Run(fake, CompressionPreset.PerceptualLossless);
-        Assert.Equal(1, fake.Session.ReversibleCalls); Assert.Equal(3, fake.Session.NormalCalls); Assert.Equal(3, result.Trials.Count);
+        // An always-passing search can converge early at distance 8. Force the
+        // opposite direction and let only the reversible candidate pass.
+        fake.Session.Score = _ => fake.Session.ReversibleCalls == 0 ? 50 : 95;
+        var result = await Run(fake, mode);
+        Assert.True(result.Candidate?.ReversibleJpeg);
+        Assert.Equal(1, fake.Session.ReversibleCalls); Assert.Equal(attempts, fake.Session.NormalCalls); Assert.Equal(attempts, result.Trials.Count);
+    }
+    [Fact]
+    public async Task RegionalFalsePositiveRetriesJustOneLessAggressiveSetting()
+    {
+        var fake = new Backend(); fake.Session.Source = new(2000, 1000, 1_000_000, false);
+        fake.Session.Score = n => n == 5 ? 72 : 80;
+        var result = await Run(fake, CompressionPreset.Quality);
+        Assert.Equal(2, fake.Session.FullCalls);
+        Assert.Equal(result.Trials[^2].Parameter, result.Candidate!.Parameter);
     }
     [Fact]
     public async Task RegionBudgetIsSoftAndFinalEncodingStillRuns()
     {
         var clock = new Clock(); var fake = new Backend();
         fake.Session.Source = new(2000, 1000, 1_000_000, false);
-        fake.Session.Prepare = () => clock.Advance(6.5); // Quality budget = 9s, stop at 7.2s.
+        fake.Session.Prepare = () => clock.Advance(19); // Even a slow startup must allow one real measurement.
         fake.Session.Encoding = full => clock.Advance(full ? 20 : 1);
         var result = await new PhotoCompressionEngine(clock).CompressAsync(fake, "source", "workspace", CompressionPreset.Quality, null, default);
         Assert.Single(result.Trials); Assert.Equal("region_time_budget", result.StopReason);
-        Assert.Equal(1, fake.Session.FullCalls); Assert.NotNull(result.Candidate); Assert.True(result.Elapsed.TotalSeconds > 9);
+        Assert.Equal(1, fake.Session.FullCalls); Assert.NotNull(result.Candidate); Assert.True(result.Elapsed.TotalSeconds > 18);
     }
     [Fact]
     public async Task CodecSelectionUsesJxlThenAvifThenHeif()
@@ -185,17 +256,61 @@ public sealed class PhotoCompressionEngineTests
 public sealed class PhotoCompressionNativeTests(TestEnvironment e) : IClassFixture<TestEnvironment>
 {
     [Theory]
+    [InlineData(CompressionPreset.PerceptualLossless, 90)]
+    [InlineData(CompressionPreset.Quality, 65)]
+    [InlineData(CompressionPreset.BestCompression, 35)]
+    public async Task DatasetOrientationAndTiffResolution(CompressionPreset preset, double quality)
+    {
+        var root = Path.Combine(e.Root, "TestDataset", "CompressionTest", "photos", "small");
+        var jpeg = Path.Combine(root, "42_portrait_orientation6.jpg");
+        var tiff = Path.Combine(root, "54_planar_lzw.tiff");
+        if (!File.Exists(jpeg) || !File.Exists(tiff)) return;
+        foreach (var source in new[] { jpeg, tiff })
+        {
+            var dest = Path.Combine(e.Work, preset + Path.GetFileName(source));
+            var result = await e.Encoder.EncodeAsync(new(source, dest, MediaType.Image, new(0, 0, 0, ""),
+                new() { Preset = preset, ImageAutoQuality = quality }), new Progress<EncodingProgress>(), default);
+            Assert.True(result.IsExported, result.Error ?? result.Verification);
+            if (source == jpeg && result.Status == "Converti")
+            {
+                var info = await e.Images.IdentifyAsync(result.DestinationPath!);
+                Assert.Equal((450, 600), (info.Width, info.Height));
+            }
+            if (source == tiff)
+                Assert.True(result.Status == "Converti", result.Decision?.Reason ?? result.Error);
+        }
+    }
+    [Theory]
+    [InlineData("jpg")]
+    [InlineData("webp")]
+    [InlineData("tif")]
+    [InlineData("png")]
+    public async Task RealContainerHeadersDoNotPreventLossyJxlExport(string extension)
+    {
+        var source = Path.Combine(e.Work, "headers." + extension);
+        await e.Images.RunAsync(["-size", "700x560", "plasma:fractal", "-blur", "0x1.2", "-depth", "8",
+            "-quality", "98", "-compress", "LZW", source]);
+        var options = new CompressionOptions { Preset = CompressionPreset.BestCompression, ImageAutoQuality = 35 };
+        var result = await e.Encoder.EncodeAsync(new(source, source + ".out", MediaType.Image, new(0,0,0,""), options),
+            new Progress<EncodingProgress>(), default);
+        Assert.True(result.Status == "Converti", result.Decision?.Reason ?? result.Error);
+        Assert.True(result.Decision!.NativeQuality > 0);
+        Assert.True(result.Decision.Quality!.Score >= 67);
+        Assert.True(result.OutputBytes < result.OriginalBytes);
+    }
+
+    [Theory]
     [InlineData(PhotoCodec.Avif)] [InlineData(PhotoCodec.Heif)]
     public async Task FallbackEncodersUseTheirNativeQualityControls(PhotoCodec codec)
     {
         var source = Path.Combine(e.Work, "fallback-" + codec + ".png");
         await e.Images.RunAsync(["-size", "640x480", "plasma:fractal", "-blur", "0x2", "-depth", "8", "-strip", source]);
         var request = new EncodingRequest(source, "unused", MediaType.Image, await e.Images.IdentifyAsync(source), new());
-        var backend = new DesktopPhotoCompressionBackend(request, e.Tools, e.Runner, e.Images, new(e.Tools, e.Runner, e.Images), new(e.Tools));
+        var backend = new DesktopPhotoCompressionBackend(request, e.Tools, e.Runner, e.Images, new(e.Tools, e.Runner, e.Images));
         var result = await new PhotoCompressionEngine().CompressAsync(new CodecFilter(backend, codec), source,
             Path.Combine(e.Work, "fallback-work-" + codec), CompressionPreset.Quality, null, default);
         Assert.True(result.Candidate != null, string.Join(" ; ", result.Issues));
-        Assert.Equal(codec, result.Candidate.Codec); Assert.True(result.Candidate.Score >= 80);
+        Assert.Equal(codec, result.Candidate.Codec); Assert.True(result.Candidate.Score >= 79);
     }
     private sealed class CodecFilter(IPhotoCompressionBackend backend, PhotoCodec codec) : IPhotoCompressionBackend
     {

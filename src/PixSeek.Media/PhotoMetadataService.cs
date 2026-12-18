@@ -52,8 +52,105 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
     // Container colour descriptors travel through the pixel encoder/ICC, not descriptive EXIF/XMP.
     private static readonly HashSet<string> PngEncodingTags = new(StringComparer.OrdinalIgnoreCase)
     { "WhitePointX", "WhitePointY", "RedX", "RedY", "GreenX", "GreenY", "BlueX", "BlueY", "Gamma", "SRGBRendering", "BackgroundColor" };
-    private static bool IsDerivedTag(string key) => DerivedTags.Contains(TagName(key)) ||
+    // ExifTool -G1 reports container headers alongside the photographer's tags. Only
+    // known structural fields may disappear. A new/unknown tag still fails closed.
+    private static readonly HashSet<string> ContainerFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "JFIF:JFIFVersion", "RIFF:VP8Version", "RIFF:HorizontalScale", "RIFF:VerticalScale", "RIFF:WebP_Flags",
+        "RIFF:AlphaIsUsed", "RIFF:AlphaPreprocessing", "RIFF:AlphaFiltering", "RIFF:AlphaCompression",
+        "IFD0:FillOrder", "IFD0:Predictor", "IFD0:SampleFormat", "IFD0:ExtraSamples",
+        "Meta:PrimaryItemReference", "QuickTime:MajorBrand", "QuickTime:MinorVersion", "QuickTime:CompatibleBrands",
+        "QuickTime:HandlerType", "QuickTime:HandlerDescription", "QuickTime:ImageSpatialExtent", "QuickTime:ImagePixelDepth",
+        "QuickTime:AV1ConfigurationVersion", "QuickTime:SeqProfile", "QuickTime:SeqTier0", "QuickTime:ChromaFormat",
+        "QuickTime:ChromaSamplePosition", "QuickTime:InitialDelaySamples", "QuickTime:MediaDataSize", "QuickTime:MediaDataOffset",
+        "QuickTime:HEVCConfigurationVersion", "QuickTime:GeneralProfileSpace", "QuickTime:GeneralTierFlag",
+        "QuickTime:GeneralProfileIDC", "QuickTime:GenProfileCompatibilityFlags", "QuickTime:ConstraintIndicatorFlags",
+        "QuickTime:GeneralLevelIDC", "QuickTime:MinSpatialSegmentationIDC", "QuickTime:ParallelismType", "QuickTime:BitDepthLuma",
+        "QuickTime:BitDepthChroma", "QuickTime:AverageFrameRate", "QuickTime:ConstantFrameRate", "QuickTime:NumTemporalLayers",
+        "QuickTime:TemporalIDNested", "QuickTime:MatrixCoefficients", "QuickTime:VideoFullRangeFlag",
+        "Jpeg2000:MajorBrand", "Jpeg2000:MinorVersion", "Jpeg2000:CompatibleBrands"
+    };
+    private static bool IsDerivedTag(string key) => DerivedTags.Contains(TagName(key)) || ContainerFields.Contains(key) ||
+        key.StartsWith("QuickTime:QuickTime_HEVCConfig_0x", StringComparison.OrdinalIgnoreCase) ||
         (key.StartsWith("PNG:", StringComparison.OrdinalIgnoreCase) && PngEncodingTags.Contains(TagName(key)));
+
+    // Translate physical resolution and text into portable metadata, for both writing
+    // and verification. Never overwrite conflicting EXIF or XMP with header defaults.
+    private static Dictionary<string, string> PortableFields(PhotoMetadataSnapshot source, string codec)
+    {
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var tags = source.Values;
+        var png = codec.Equals("png", StringComparison.OrdinalIgnoreCase);
+        foreach (var (key, value) in tags)
+        {
+            if (!IsDescriptiveTag(key) || IsDerivedTag(key)) continue;
+            if (key == "IFD0:PageNumber" && value == "0 1" ||
+                key == "QuickTime:PixelAspectRatio" && value == "1 1" ||
+                key == "QuickTime:Rotation" && value == "0" ||
+                key == "QuickTime:ColorProfiles" && value == "nclx" ||
+                key == "QuickTime:ColorPrimaries" && value == "1" ||
+                key == "QuickTime:TransferCharacteristics" && value == "13" ||
+                key == "PNG:ProfileName" && !string.IsNullOrEmpty(source.IccHash)) continue;
+            if (key == "IFD0:WhitePoint" && Matches(value, [.3127, .329]) ||
+                key == "IFD0:PrimaryChromaticities" && Matches(value, [.64, .33, .3, .6, .15, .06])) continue;
+            var target = key;
+            var mapped = value;
+            if (key is "JFIF:ResolutionUnit" or "JFIF:XResolution" or "JFIF:YResolution")
+            {
+                var unit = tags.GetValueOrDefault("JFIF:ResolutionUnit");
+                if (unit == "0" && tags.GetValueOrDefault("JFIF:XResolution") == tags.GetValueOrDefault("JFIF:YResolution")) continue;
+                if (unit is "1" or "2")
+                {
+                    target = "IFD0:" + TagName(key);
+                    if (key == "JFIF:ResolutionUnit") mapped = unit == "1" ? "2" : "3";
+                }
+            }
+            if (!png && key.StartsWith("PNG-pHYs:", StringComparison.Ordinal) && tags.GetValueOrDefault("PNG-pHYs:PixelUnits") == "1")
+            {
+                if (key == "PNG-pHYs:PixelUnits") { target = "IFD0:ResolutionUnit"; mapped = "2"; }
+                else if (key is "PNG-pHYs:PixelsPerUnitX" or "PNG-pHYs:PixelsPerUnitY")
+                {
+                    target = key.EndsWith('X') ? "IFD0:XResolution" : "IFD0:YResolution";
+                    if (!uint.TryParse(value, CultureInfo.InvariantCulture, out var ppm))
+                        throw new InvalidDataException($"Résolution PNG invalide pour {key}.");
+                    var dpi = ppm * .0254;
+                    if (tags.TryGetValue(target, out var existing) && double.TryParse(existing, CultureInfo.InvariantCulture, out var original)
+                        && Math.Round(original / .0254) == ppm) mapped = existing;
+                    else if (Math.Round(Math.Round(dpi) / .0254) == ppm) mapped = Math.Round(dpi).ToString(CultureInfo.InvariantCulture);
+                    else mapped = dpi.ToString("0.####", CultureInfo.InvariantCulture);
+                }
+            }
+            if (!png && key.StartsWith("PNG:", StringComparison.Ordinal))
+            {
+                target = key switch
+                {
+                    "PNG:Datecreate" => "XMP-xmp:CreateDate",
+                    // The PNG tIME chunk and the textual date:modify can both be
+                    // present and differ. Keep both instead of merging timestamps.
+                    "PNG:ModifyDate" when tags.ContainsKey("PNG:Datemodify") => "IFD0:ModifyDate",
+                    "PNG:Datemodify" or "PNG:ModifyDate" => "XMP-xmp:ModifyDate",
+                    "PNG:Datetimestamp" => "XMP-xmp:MetadataDate",
+                    "PNG:Software" => "XMP-xmp:CreatorTool",
+                    _ => key
+                };
+                if (target.StartsWith("XMP-xmp:", StringComparison.Ordinal) && target.EndsWith("Date", StringComparison.Ordinal)
+                    && value.Length >= 19 && value[4] == '-' && value[7] == '-' && value[10] == 'T')
+                    mapped = value[..10].Replace('-', ':') + " " + value[11..];
+            }
+            if (!fields.TryAdd(target, mapped) && !EquivalentValue(fields[target], mapped))
+                throw new InvalidDataException($"Valeurs de métadonnées incompatibles pour {target}.");
+        }
+        return fields;
+
+        static bool Matches(string value, ReadOnlySpan<double> expected)
+        {
+            var parts = value.Split(' ');
+            if (parts.Length != expected.Length) return false;
+            for (var i = 0; i < parts.Length; i++)
+                if (!double.TryParse(parts[i], CultureInfo.InvariantCulture, out var d) || !double.IsFinite(d) || Math.Abs(d - expected[i]) > .000001) return false;
+            return true;
+        }
+    }
 
     public bool Available => File.Exists(tools.PathFor("exiftool"));
 
@@ -74,7 +171,7 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
         }
 
         var result = await ExifToolCommand.RunAsync(tools, runner,
-            ["-charset", "filename=UTF8", "-json", "-G1", "-s", "-n", "-struct", "-a", "-U", "-b", "-all", file],
+            ["-charset", "filename=UTF8", "-json", "-G1", "-s", "-n", "-struct", "-a", "-U", "-b", "-all", "--QuickTime:MediaData", file],
             ct);
         if (result.ExitCode != 0) throw new InvalidDataException("Lecture des métadonnées impossible : " + result.StandardError.Trim());
         var snapshot = ParseExifToolJson(result.StandardOutput, profiles, hash);
@@ -134,11 +231,16 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
         if (PreservationIssue(source, codec) is { } issue) throw new InvalidDataException(issue);
         if (!Available) return; // Metadata-free source, checked above; ICC travels through the pixel encoder.
 
-        var args = new List<string> { "-charset", "filename=UTF8", "-overwrite_original", "-TagsFromFile", request.SourcePath, "-EXIF", "-XMP" };
+        var fields = PortableFields(source, codec);
+        if (fields.Count == 0 && source.Orientation == 1 && !source.Values.ContainsKey("XMP-tiff:Orientation")) return;
+        var args = new List<string> { "-charset", "filename=UTF8", "-overwrite_original", "-TagsFromFile", request.SourcePath,
+            request.Metadata.Codec.Equals("TIFF", StringComparison.OrdinalIgnoreCase) ? "-EXIF:all" : "-EXIF", "-XMP" };
+        foreach (var (tag, value) in fields)
+            if (!source.Values.ContainsKey(tag)) args.Add($"-{tag}#={value}");
         if (codec.Equals("png", StringComparison.OrdinalIgnoreCase)) args.Add("-IPTC");
         else AddIptcMapping(args, source);
 
-        var hasExif = source.Values.Keys.Any(k => k.StartsWith("IFD", StringComparison.OrdinalIgnoreCase) || k.StartsWith("Exif", StringComparison.OrdinalIgnoreCase));
+        var hasExif = source.Values.Keys.Any(k => k.StartsWith("IFD", StringComparison.OrdinalIgnoreCase) || k.StartsWith("ExifIFD:", StringComparison.OrdinalIgnoreCase));
         var hasXmp = source.Values.Keys.Any(k => k.StartsWith("XMP", StringComparison.OrdinalIgnoreCase));
         if (plan.NormalizesOrientation)
         {
@@ -196,20 +298,43 @@ public sealed class PhotoMetadataService(NativeTools tools, ProcessRunner runner
     {
         if (PreservationIssue(source, codecId) is { } issue) throw new InvalidDataException(issue);
         if (!result.Complete) throw new InvalidDataException(result.Issue ?? "L'inventaire des métadonnées de sortie est incomplet.");
-        foreach (var (key, value) in source.Values)
+        foreach (var (key, value) in PortableFields(source, codecId))
         {
-            if (!IsDescriptiveTag(key) || IsDerivedTag(key)) continue;
             var target = key;
             if (key.StartsWith("IPTC:", StringComparison.OrdinalIgnoreCase) && !codecId.Equals("png", StringComparison.OrdinalIgnoreCase))
             {
                 if (IptcStructure.Contains(TagName(key))) continue;
                 target = IptcToXmp[TagName(key)];
             }
-            if (!result.Values.TryGetValue(target, out var after) || !EquivalentValue(value, after))
+            if (!result.Values.TryGetValue(target, out var after) || !EquivalentValue(value, after) &&
+                !EquivalentPngResolution(source, target, after) && !EquivalentTiffResolution(source, target, value, after))
                 throw new InvalidDataException($"Métadonnée non conservée : {key}.");
         }
         if (normalizedOrientation && result.Orientation != 1)
             throw new InvalidDataException("Orientation EXIF incompatible avec les pixels normalisés.");
+    }
+
+    private static bool EquivalentTiffResolution(PhotoMetadataSnapshot source, string target, string before, string after)
+    {
+        // TIFF FLOAT resolution values are serialized as EXIF rationals. Accept
+        // only float-rounding noise, while retaining the original resolution unit.
+        if (target is not ("IFD0:XResolution" or "IFD0:YResolution") ||
+            !string.Equals(source.Values.GetValueOrDefault("File:FileType"), "TIFF", StringComparison.OrdinalIgnoreCase)) return false;
+        return double.TryParse(before, NumberStyles.Float, CultureInfo.InvariantCulture, out var a) &&
+            double.TryParse(after, NumberStyles.Float, CultureInfo.InvariantCulture, out var b) &&
+            double.IsFinite(a) && double.IsFinite(b) && a > 0 && b > 0 &&
+            Math.Abs(a - b) <= Math.Max(a, b) * 0.0000001;
+    }
+
+    private static bool EquivalentPngResolution(PhotoMetadataSnapshot source, string target, string after)
+    {
+        // EXIF rational serialization may round the last decimal. The original
+        // integer pixel density must be exactly recoverable, along both axes.
+        if (target is not ("IFD0:XResolution" or "IFD0:YResolution") || source.Values.ContainsKey(target) ||
+            source.Values.GetValueOrDefault("PNG-pHYs:PixelUnits") != "1") return false;
+        var key = target == "IFD0:XResolution" ? "PNG-pHYs:PixelsPerUnitX" : "PNG-pHYs:PixelsPerUnitY";
+        return uint.TryParse(source.Values.GetValueOrDefault(key), CultureInfo.InvariantCulture, out var ppm) &&
+            double.TryParse(after, CultureInfo.InvariantCulture, out var dpi) && Math.Round(dpi / .0254) == ppm;
     }
 
     private static bool IsDescriptiveTag(string key)

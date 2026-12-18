@@ -26,7 +26,6 @@
   <ItemGroup>
     <ProjectReference Include="../src/PixSeek.Mobile/PixSeek.Mobile.csproj" />
     <PackageReference Include="Avalonia.Android" />
-    <!-- Direct reference selects the Android AAR; the shared AI project remains desktop-neutral. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" />
     <AndroidNativeLibrary Include="../runtimes/android/arm64-v8a/libvec0.so" Abi="arm64-v8a" />
     <AndroidNativeLibrary Include="../runtimes/android/armeabi-v7a/libvec0.so" Abi="armeabi-v7a" />

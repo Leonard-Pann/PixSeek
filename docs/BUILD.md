@@ -1,0 +1,58 @@
+# Compiler, tester et publier
+
+Exécuter les commandes depuis la racine du dépôt avec PowerShell 7 et un SDK compatible .NET 10. Les solutions sont séparées pour que le bureau et les tests puissent être compilés sans le workload Android.
+
+Les versions NuGet sont centralisées dans [Directory.Packages.props](../Directory.Packages.props). Garder les fichiers `packages.lock.json` avec leurs projets. Les versions et SHA-256 des outils natifs se trouvent dans [tools/binaries](../tools/binaries).
+
+## Windows x64
+
+Le premier amorçage utilise `curl.exe`, `tar` compatible 7z et les redistribuables Visual C++ de Visual Studio indiqués dans [le verrou MSVC](../tools/binaries/msvc-win-x64.lock.json). Si la détection échoue, `stage-windows-crt.ps1 -RedistPath` accepte le répertoire de cette version.
+
+```powershell
+./scripts/bootstrap-windows.ps1
+./scripts/build-windows.ps1
+dotnet run --project PixSeek.Desktop -c Release --no-build
+```
+
+Le bootstrap installe les outils de base. Avant un nouvel amorçage, `./scripts/verify-dependencies.ps1` permet de contrôler une installation existante. Les outils avancés présents localement peuvent dépasser le contenu du verrou Windows. En particulier, AVIF, HEIF, ExifTool et les modèles VMAF ne sont pas tous fournis par ce script. Les conserver dans `runtimes/win-x64/native/`. La disponibilité réelle dépend des essais effectués par PixSeek.
+
+La cible [ModelAssets.targets](../tools/PixSeek.Build/ModelAssets.targets) télécharge les fichiers manquants de XLM-R, YuNet et SFace dans `models/` puis vérifie taille et SHA-256. Les tests ajoutent SigLIP2. Les manifestes sont dans [tools/models](../tools/models). Pour préparer un modèle séparément, utiliser `./scripts/install-model.ps1 -Model siglip2` (ou `xlmr`, `faces`).
+
+Fermer la version Release en cours avant de reconstruire son exécutable. Pour publier la version autonome et vérifier ses modèles et notices, lancer `./scripts/publish-windows.ps1`. Le résultat se trouve dans `artifacts/publish/win-x64/`.
+
+## Linux et macOS
+
+Installer 7-Zip (`7zz` ou `7z`). Depuis Windows, lancer d’abord `./scripts/prepare-packaging-tools.ps1`. La [CI Unix](../.github/workflows/unix-release.yml) précise les prérequis par hôte.
+
+```powershell
+./scripts/publish-unix.ps1 -Rid linux-x64
+./scripts/publish-unix.ps1 -Rid osx-arm64
+./scripts/publish-unix.ps1 -Rid osx-x64
+```
+
+Choisir la commande correspondant à la cible. Chaque publication prépare le runtime depuis son verrou, contrôle les dépendances natives et produit une archive et son SHA-256 dans `artifacts/releases/`. La vérification croisée ne lance pas l’application cible. Sur macOS, la signature locale ad hoc ne vaut pas notarisation.
+
+## Android depuis Windows
+
+Utiliser le workload Android, le SDK Android avec build-tools 36.0.0, un JDK 21, Git, CMake, Ninja et Python 3.11 ou plus récent compatible avec [les paquets de quantification](../tools/models/android-build-requirements.txt). Le script récupère le NDK r30. L’application cible Android 9+ et quatre ABI (arm64-v8a, armeabi-v7a, x86_64 et x86).
+
+```powershell
+./scripts/prepare-android.ps1
+./scripts/publish-android.ps1 -SkipPrepare
+```
+
+La préparation construit sqlite-vec et [le pont photo](../native/photo), vérifie le tokenizer, quantifie XLM-R et indexe les ressources de l’APK. Avec les bibliothèques et modèles déjà préparés, `./scripts/prepare-android.ps1 -SkipNativeBuild -SkipModelGeneration` rafraîchit les licences et l’index sans compiler les bibliothèques ni recalculer les poids.
+
+La publication vérifie la signature et l’alignement de l’APK dans `artifacts/releases/`. Sauvegarder séparément le keystore et son mot de passe, utilisés par défaut dans `artifacts/android/signing/`. Ils servent aux mises à jour de la même application.
+
+## Tests et nettoyage
+
+```powershell
+dotnet test tests/PixSeek.Tests -c Release
+./scripts/clean-workspace.ps1 -WhatIf
+./scripts/clean-workspace.ps1
+```
+
+La suite complète requiert aussi les modèles mobiles préparés dans `artifacts/android/assets/models/`. Les tests C# utilisent [les images publiques](../tests/fixtures/README.md), des médias synthétiques et les outils natifs locaux. Ils couvrent notamment recherche, interface Avalonia sans écran, compression, intégrité des exports et reprise. Le test Android `./scripts/test-photo-android.ps1 -Device emulator-5580` installe une version Debug dédiée sur un émulateur x64 isolé.
+
+Le nettoyage retire les compilations, caches de préparation, résultats de tests et publications locales. Sauvegarder les livrables à conserver avant son lancement. Le script préserve les modèles, les runtimes, les ressources et la signature Android ainsi que `TestDataset/`. Fermer PixSeek pour libérer aussi son répertoire actif.

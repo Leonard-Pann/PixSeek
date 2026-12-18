@@ -1,149 +1,52 @@
-algo:
+# Compression automatique des photos
 
-On veux compresser le plus possble des immage tout en gardant la meilleur qualité possible dans un certaine budjet de temps.
+[PhotoCompressionEngine](../src/PixSeek.Core/PhotoCompression.cs) partage la politique `photo-regions-v2` entre ordinateur et Android. Il choisit le premier codec compatible dans l’ordre **JXL, AVIF, HEIF/x265**. Chaque essai repart de la source. Seuls les fichiers qui passent les contrôles techniques, visuels et de taille peuvent remplacer une copie de l’original dans l’export.
 
-Choix du codec: JXL si présent sur la machine, sinon avif si présent sinon heif (h265) si présent sinon Erreur: Aucun d'encodeur compatible n'a été trouvé.
-Si codec d'entrée est jpg => on explore en plus la piste jxl lossless (si jpx est disponible sur la machine)
+## Réglages
 
-Ensuite on va calculer le budjet de temps selon ce tableau:
-Budjet de temps: 
-| Codec | Perceptual Lossless | Quality | Best Compression |
+Pour chaque codec, le tableau donne la valeur initiale et le budget indicatif. JXL utilise une distance, AVIF et HEIF une qualité entière.
+
+| Mode | JXL | AVIF | HEIF | Chroma AVIF | Essais max. |
+|---|---:|---:|---:|---|---:|
+| Perceptual Lossless | 1 · 18 s | 85 · 18 s | 65 · 9 s | 4:4:4 | 4 |
+| Quality | 2 · 18 s | 70 · 13,5 s | 50 · 9 s | 4:2:0 | 4 |
+| Best Compression | 3 · 20 s | 60 · 9 s | 45 · 18 s | 4:2:0 | 5 |
+
+Le curseur enregistré sélectionne Perceptual Lossless à partir de 82,5, Quality à partir de 50 et Best Compression en dessous. AVIF utilise 4:0:0 pour une source en niveaux de gris.
+
+## Échantillonnage et seuils
+
+| Surface en millions de pixels | Zones | Découpe |
+|---|---:|---|
+| Jusqu’à 1 | 1 | Image entière |
+| Plus de 1 à 3 | 2 | En deux sur le grand axe |
+| Plus de 3 à 6 | 4 | 2 × 2 |
+| Plus de 6 à 9 | 6 | 3 sur le grand axe et 2 sur le petit |
+| Au-delà de 9 | `floor(1 + p^0.83)` | Partage récursif sur le grand axe, avec p en millions de pixels |
+
+Pour plusieurs zones, le moteur encode au centre de chaque bloc jusqu’à 384 × 384 pixels et mesure les 320 × 320 pixels centraux au maximum. Il retient le plus faible score SSIMULACRA2. Pour une photo transparente, il compare aussi les rendus sur fonds noir et blanc et contrôle l’alpha séparément.
+
+| Score minimal inclus | Perceptual Lossless | Quality | Best Compression |
 |---|---:|---:|---:|
-| JXL | **18s** | **9s** | **18s** |
-| AVIF | **18s** | **13.5s** | **9s** |
-| HEIF | **9s** | **9s** | **18s** |
+| Image entière jusqu’à 1 MP | 88 | 79 | 67 |
+| Recherche et sélection sur les régions | 84 | 74 | 62 |
+| Validation globale après la recherche régionale | 83 | 73 | 61 |
 
-On veut trouver les paramètres de codec idéal pour gagner un maximum de place.
+## Recherche
 
-Pour cela on va encoder l'image entiere ou des régions de l'image avec des parametres d'encodeur initial, puis amélioré ces parametres pour trouver des paramètres d'encodeur plus optimaux.
-Paramètre initiaux
-| Mode | Distance JXL initiale | Qualité AVIF initiale | Qualité HEIF initiale | Chroma AVIF initiale | Remarque |
-|---|---:|---:|---|
-| Perceptual Lossless | `0.5` | `85` | `65` | `444` | Si codec d'entrée est jpg => Tester également le jxl en lossless |
-| Quality | `1.0` | `70` | `50` | `420` | - |
-| Best Compression | `2.0` | `60` | `45` | `420` | - |
+Le moteur retient les bornes admissible et insuffisante les plus proches du seuil. Un essai mesure un réglage sur toutes les zones.
 
-Note: Si l'image possède de la transparence, alors on la garde. On garde aussi le format de couleur de l'image oiginale, on garde la meme profondeur de couleur, la meme résolution, ect.
+- **JXL** multiplie la distance par 1,5 après un succès et la divise par 1,5 après un échec, entre 0,05 et 8. Avec deux bornes, il prend la moyenne géométrique. Une variation relative d’au plus 5 % termine la recherche.
+- **AVIF et HEIF** retirent 8 points après un succès et en ajoutent 8 après un échec, entre 1 et 99 pour AVIF et 1 et 100 pour HEIF. Avec deux bornes, la moyenne est arrondie à l’entier supérieur. Un écart d’un point ou une limite du codec arrête la recherche.
 
-Pour savoir si on va faire nos tests d'encodeur sur l'image entière ou sur des régions de l'image, on utilise le tableau suivant:
-| Nombre de pixels | Nombre de régions |
-|---|---|---|
-| **≤ 1 MP** | 1 (image entière) |
-| **1 à 3 MP** | 2 |
-| **3 à 6 MP** | 4 |
-| **6 à 9 MP** | 6 |
-| **> 9MP** | round(0.5 + p^0.83) (où p est le nombre de mégapixel) |
+Après le premier essai régional, le moteur ne lance plus d’essai à partir de 80 % du budget. Un essai engagé, la validation globale et la reconstruction JPEG peuvent dépasser cette durée. Pour une petite image, la convergence et le nombre d’essais limitent le travail.
 
-Les région sont des carrés de taille 384 × 384 pixels encodés, 320 × 320 évalués. Pour choisir les n régions dans l'image, on utilise un algorythme naif => découper l'image en n blocks de meme taille (a 1 pixel près), donc soit coupe l'image en 2 selon l'axe le plus grand, soit l'image en 4 soit l'image en 6 => 3 blocks sur le grand axe et 2 sur le petit. Puis prends 384 x 384 pixels au centre de chaque blocks.
+## Sélection et intégrité
 
-Ensuite on encode nos n régions avec l'encodeur choisi et les paramètres initiaux.
+1. Jusqu’à 1 MP, réutiliser les fichiers entiers déjà mesurés. Au-delà, valider en pleine résolution le réglage admissible le plus compressant. Si seule la qualité globale échoue, essayer une fois le réglage admissible suivant.
+2. Pour un JPEG traité en JXL, évaluer aussi la reconstruction réversible hors budget de recherche. Vérifier la restitution du JPEG à l’octet près et mesurer le rendu.
+3. Garder le plus petit candidat valide qui économise **au moins 5 % et 4 096 octets**. Sinon, copier l’original. Perceptual Lossless peut produire un encodage avec pertes.
 
-On calcule le score de qualité des n région(s): ce score est le minimum du score SSIMULACRA2 des n région(s) (ou le score SSIMULACRA2 de l'image entière si l'image fait moins de 1MP)
-On le compare au tableau suivant :
-| Paramètre | Perceptual Lossless | Quality | Best Compression |
-|---|---:|---:|---:|
-| SSIMULACRA2 (si image complète) | **88.5** | **81.15** | **69** |
-| SSIMULACRA2  (sur plusieurs régions) | **85.45** | **74.12** | **64.89** |
+Sur [ordinateur](../src/PixSeek.Media/DesktopPhotoCompressionBackend.cs), le moteur réutilise la référence et les régions. Il contrôle géométrie, profondeur, orientation, couleur, alpha et métadonnées. [PhotoMetadataService](../src/PixSeek.Media/PhotoMetadataService.cs) distingue les en-têtes du conteneur des champs descriptifs et vérifie notamment le profil ICC, la résolution physique et les dates. Une animation, du HDR, une gain map ou des données impossibles à préserver peuvent imposer la copie.
 
-Ensuite on optimise les parametres:
-- qualité insuffisante : diminuer la distance JXL ou augmenter la qualité AVIF ou changer paramètre HEIF
-- qualité trop suffisante : essayer un réglage plus compressant
-
-Et on recommence, on ne s'arrete que si:
-- Convergeance du paramètre de l'encodeur
-- On test sur des régions et que a dépassé 80% de notre budjet temps
-- On a utiliser tout nos essaie
-
-Note: Un essai est l’évaluation d’un réglage sur l’image entière, ou sur l’ensemble des régions sélectionnées.
-Note: On ne prend pas en compte l'essai en jxl lossless en mode Perceptual Lossless + codec d'entrée jpg
-
-Pour savoir le nombre d'essai, on se reporte au tableau suivant:
-| Mode | Nombre d'essai maximum |
-|---|---:|
-| Perceptual Lossless | 3 | 
-| Quality | 4 |
-| Best Compression | 5 |
-
-Voici maintenant l'algo d'optimisation des paramètre des différents codec:
-    Optimisation JXL :
-        distance minimal (noté dmin) = 0.05
-        distance maximal (noté dmax) = 8
-        tolérance de convergeance: 5%
-        pas d'optimisation p = 1.5
-
-        Tant que vous n’avez pas encadré le seuil
-        Après un essai à la distance d :
-        - Si la qualité est suffisante :
-            dsuivant = min(p * d, dmax)
-        - Si la qualité est insuffisante :
-            dsuivant = max(d / p, dmin)
-
-        Une fois le seuil encadré, on teste le milieu géométrique :
-            dsuivant = sqrt(dprecedent * d)
-    Si on a abs(1 - (dsuivant/d)) <= 0.05 alors on a convergé => on s'arrete
-
-    Optimisation AVIF et HEIC :
-
-    | Paramètre | AVIF | HEIC avec x265 |
-    |---|---:|---:|
-    | Qualité minimale (qmin) | `1` | `1` |
-    | Qualité maximale (smax) | `99` | `100` |
-
-    pas d'optimisation p = 8
-
-    Tant que vous n’avez pas encadré le seuil
-    Après un essai avec une qualité q :
-        - Si la qualité est suffisante :
-            qsuivant = max(q - p, qmin)
-        - Si la qualité est insuffisante :
-            qsuivant = min(q + p, qmax)
-
-        Une fois le seuil encadré, on teste le milieu géométrique :
-            on pose qok = q si q passe sinon qok = qprecedent si qprecedent passe
-            on pose qko = q si q ne passe pas sinon qko = qprecedent si qprecedent ne passe pas
-            qsuivant = ceil((qko + qok) * 0.5)
-        Puis:
-            - si le résultat passe => qok = qsuivant
-            - sinon => qko = qsuivant
-
-    Si on a abs(qok - qko) <= 1 alors on a convergé => on s'arrete
-
-
-Apres avoir fait tout nos essais, on va choisir l'image de sortir de l'algorithme.
-
-Si nos essaies était sur une seule région (image entière) on garde l'image encodé de nos essais la plus légère (en incluant le jxl lossless si percetual lossless + jpg en entrée) qui combine toutes ces conditions:
-- Condition de qualité:
-| Paramètre | Perceptual Lossless | Quality | Best Compression |
-|---|---:|---:|---:|
-| SSIMULACRA2 de l'image encodé | **>=90** | **>=80** | **>=70** |
-- Condition de compression
-| Paramètre | Perceptual Lossless | Quality | Best Compression |
-|---|---:|---:|---:|
-| Gain relatif minimal | **5 %** | **10 %** | **15 %** |
-| Gain absolu minimal | **16 Kio** | **32 Kio** | **64 Kio** |
-
-Note: Si plusieurs images encodé pendant les tests valide cest conditions, alors on choisi la plus petite en taille. Si aucune image ne valides ces condition, alors on renvoie l'image initial.
-Note2: Pas besoin de réencodé des images a cette étape, les images ont déjà été réencodées pendant les tests.
-
-
-Si nos essaies était sur une plusieurs régions, on choisi les paramètre d'encodeur qui a un score de qualité (rappel: cest le minimum des SSIMULACRA2 des n régions) suffissant selon le tableau suivant:
-| Paramètre | Perceptual Lossless | Quality | Best Compression |
-|---|---:|---:|---:|
-| score de qualité (minimum des SSIMULACRA2 des n régions) | **>=85** | **>=75** | **>=65** |
-
-Si plusieurs paramètres d'encoder valide le tableau, on prend les paramètre d'encodeur qui (logiquement) compresseront plus l'image puis on encode toute l'image avec ces parametres d'encodeur, cette image est une image candidate.
-
-Si on a testé lencodeur jxl en lossless jxl (si percetual lossless + jpg d'entrée) alors on l'ajoute aussi en tant que image candiate.
-
-On renvoie l'image candidate la plus légère qui valide ses conditions:
-- Condition de qualité:
-| Paramètre | Perceptual Lossless | Quality | Best Compression |
-|---|---:|---:|---:|
-| SSIMULACRA2 de l'image candidate | **>=84** | **>=74** | **>=64** |
-- Condition de compression:
-Paramètre | Perceptual Lossless | Quality | Best Compression |
-|---|---:|---:|---:|
-| Gain relatif minimal | **5 %** | **10 %** | **15 %** |
-| Gain absolu minimal | **16 Kio** | **32 Kio** | **64 Kio** |
-
-Si il n'y a aucune image candidate ou que aucune ne valide ces conditions, alors on renvoie l'image initial.
+Sur [Android](../src/PixSeek.Mobile/NativePhotoCompressionBackend.cs), `libpixseekphoto.so` fournit JXL et SSIMULACRA2. Le pont natif traite les JPEG, PNG, JXL et PNM compatibles, jusqu’à 32 MP en 64 bits et 16 MP en 32 bits. Le sélecteur système crée un nouveau document pour chaque photo sélectionnée. L’export vérifie son SHA-256 et conserve les fichiers déjà terminés en cas d’annulation.

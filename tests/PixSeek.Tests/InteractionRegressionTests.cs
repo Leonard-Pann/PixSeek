@@ -42,7 +42,7 @@ public sealed partial class UiTests
         var row = first.GetVisualAncestors().OfType<ListBoxItem>().First();
         Assert.NotNull(row.GetVisualDescendants().OfType<ContentPresenter>().Single(p => p.Name == "GalleryRowContent"));
         Assert.DoesNotContain(row.GetVisualDescendants().OfType<ContentPresenter>(), p => p.TemplatedParent == row && p.Name == "PART_ContentPresenter");
-        Capture(window, "pixseek-hover-card");
+        AssertRendered(window);
         var native = new MainWindow();
         Assert.NotNull(native.Icon);
         native.Close();
@@ -126,14 +126,13 @@ public sealed partial class UiTests
     }
 
     [AvaloniaFact]
-    public async Task OpeningBenchmark_RealLargePhotos_AndVideoReuseStoredGeometryAndRuntime()
+    public async Task LargePhotosAndVideo_ReuseCacheGeometryAndRuntime()
     {
         var vm = await PrepareAsync();
         var services = PixSeek.App.Services;
         var paths = services.GetRequiredService<IPlatformPaths>();
         var images = services.GetRequiredService<ImageMagickService>();
         var source = Path.Combine(TestEnvironment.FindRoot(), "tests", "fixtures", "astronaut.png");
-        var results = new List<object>();
         var window = Open(vm);
         var cache = services.GetRequiredService<ImagePreviewCache>();
         foreach (var extension in new[] { ".jpg", ".png", ".webp", ".jxl" })
@@ -142,18 +141,13 @@ public sealed partial class UiTests
             await images.RunAsync([source, "-resize", "4000x3000!", "-quality", "88", path]);
             var card = new MediaCardViewModel(new(new() { FullPath = path }, 0, null, ""));
             await cache.ClearAsync();
-            var timer = System.Diagnostics.Stopwatch.StartNew();
             await vm.Viewer.OpenAsync([card], card);
-            var cold = timer.Elapsed.TotalMilliseconds;
             Assert.False(vm.Viewer.HasError, vm.Viewer.ErrorMessage);
             var bitmap = vm.Viewer.Image;
             Assert.NotNull(bitmap);
             await vm.Viewer.CloseCommand.ExecuteAsync(null);
-            timer.Restart();
             await vm.Viewer.OpenAsync([card], card);
-            var warm = timer.Elapsed.TotalMilliseconds;
             Assert.Same(bitmap, vm.Viewer.Image);
-            results.Add(new { Format = extension, Width = bitmap.PixelSize.Width, Height = bitmap.PixelSize.Height, ColdMs = cold, CachedMs = warm });
             await vm.Viewer.CloseCommand.ExecuteAsync(null);
         }
         var runner = services.GetRequiredService<ProcessRunner>();
@@ -170,17 +164,13 @@ public sealed partial class UiTests
         var probes = vm.Viewer.VideoProbeCount;
         for (var i = 0; i < 2; i++)
         {
-            var timer = System.Diagnostics.Stopwatch.StartNew();
             await vm.Viewer.OpenAsync([clip], clip);
             await UntilAsync(() => vm.Viewer.RenderedVideoFrames > 0);
-            results.Add(new { Format = "H.264", Pass = i, FirstFrameMs = timer.Elapsed.TotalMilliseconds });
             Assert.InRange(vm.Viewer.Position, 0, 900);
             await vm.Viewer.CloseCommand.ExecuteAsync(null);
         }
         Assert.Equal(probes, vm.Viewer.VideoProbeCount);
         Assert.InRange(runtime.InitializationCount, initializations, initializations + 1);
-        await File.WriteAllTextAsync(Path.Combine(TestEnvironment.FindRoot(), "artifacts", "opening-performance-0.3.1.json"),
-            System.Text.Json.JsonSerializer.Serialize(results, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
         vm.Stop(); window.Close();
     }
     private sealed class GatedPreviewDecoder(string gatedPath) : IImagePreviewDecoder, IDisposable

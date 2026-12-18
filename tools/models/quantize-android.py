@@ -6,7 +6,7 @@ import sys
 from onnxruntime.quantization import quantize_dynamic, QuantType
 
 source, output = map(Path, sys.argv[1:3])
-original = json.loads((source / "manifest.json").read_text(encoding="utf-8-sig"))
+original = json.loads(Path(__file__).with_name("manifest.json").read_text(encoding="utf-8-sig"))
 target = output / "xlmr"
 for kind in ("visual", "textual"):
     dest = target / kind / "model.onnx"

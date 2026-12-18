@@ -4,7 +4,7 @@ $repo=Split-Path $PSScriptRoot -Parent
 $Path=[IO.Path]::GetFullPath($Path)
 $native=Join-Path $Path "runtimes/$Rid/native"
 $packager=Join-Path $repo 'tools/PixSeek.Packaging/bin/Release/net10.0/PixSeek.Packaging.dll'
-foreach($file in @('PixSeek','PixSeek.bin','PixSeek.dll','PixSeek.UI.dll','PixSeek.runtimeconfig.json','PixSeek.deps.json','LICENSE','THIRD_PARTY_NOTICES.md','Localization/en.json','Localization/fr.json','Localization/de.json','Localization/it.json','Localization/es.json')) {
+foreach($file in @('PixSeek','PixSeek.bin','PixSeek.dll','PixSeek.UI.dll','PixSeek.runtimeconfig.json','PixSeek.deps.json','LICENSE','licenses/README.md','Localization/en.json','Localization/fr.json','Localization/de.json','Localization/it.json','Localization/es.json')) {
  if(!(Test-Path -LiteralPath (Join-Path $Path $file))){throw "Fichier de release absent : $file"}
 }
 $files=@(Get-ChildItem -LiteralPath $Path -File -Recurse)

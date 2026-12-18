@@ -9,18 +9,21 @@ namespace PixSeek.Media;
 public sealed class NativeTools(IPlatformPaths paths, ProcessRunner runner)
 {
     private static readonly ConcurrentDictionary<string, Lazy<Task<ToolCapabilities>>> Shared = new();
+    internal static IReadOnlyList<string> EncoderTools { get; } =
+        ["ffmpeg", "ffprobe", "magick", "cjxl", "djxl", "avifenc", "avifdec", "heif-enc", "heif-dec", "ssimulacra2", "vmaf", "exiftool"];
+    internal static IReadOnlyList<string> VmafModels { get; } = ["vmaf_v1.0.16_3d0h.json", "vmaf_v1.0.16_1d5h_2160.json"];
     public string CacheDirectory => paths.Cache;
-    public string DataDirectory => paths.Data;
     public string NativeDirectory => paths.Native;
     public ToolCapabilities? Capabilities { get; private set; }
 
     public string PathFor(string name)
     {
         var executable = name + (OperatingSystem.IsWindows() ? ".exe" : "");
-        string[] aliases = name == "butteraugli" ? [executable, "butteraugli_main" + (OperatingSystem.IsWindows() ? ".exe" : "")] : [executable];
         foreach (var directory in new[] { paths.Native, Path.Combine(paths.Native, "compression", "bin"), Path.Combine(paths.Native, "compression"), Path.Combine(paths.Native, "media", "bin") })
-            foreach (var alias in aliases)
-                if (File.Exists(Path.Combine(directory, alias))) return Path.Combine(directory, alias);
+        {
+            var path = Path.Combine(directory, executable);
+            if (File.Exists(path)) return path;
+        }
         if (name == "exiftool" && OperatingSystem.IsWindows() && File.Exists(Path.Combine(paths.Native, "compression", "exiftool", "ExifTool.exe")))
             return Path.Combine(paths.Native, "compression", "exiftool", "ExifTool.exe");
         return Path.Combine(paths.Native, executable);
@@ -38,12 +41,12 @@ public sealed class NativeTools(IPlatformPaths paths, ProcessRunner runner)
         // A fixture/application can construct many NativeTools instances. Share expensive probes;
         // cancellation of one caller must not poison detection for every other caller.
         var signature = new StringBuilder(Path.GetFullPath(paths.Native));
-        foreach (var name in new[] { "ffmpeg", "ffprobe", "magick", "cjxl", "djxl", "avifenc", "avifdec", "heif-enc", "heif-dec", "ssimulacra2", "butteraugli", "vmaf", "exiftool" })
+        foreach (var name in NativeTools.EncoderTools)
         {
             var file = new FileInfo(PathFor(name));
             signature.Append('|').Append(file.FullName).Append(':').Append(file.Exists ? file.Length : -1).Append(':').Append(file.Exists ? file.LastWriteTimeUtc.Ticks : 0);
         }
-        foreach (var name in new[] { "vmaf_v1.0.16_3d0h.json", "vmaf_v1.0.16_1d5h_2160.json" })
+        foreach (var name in NativeTools.VmafModels)
         {
             var model = ModelPath(name);
             if (model != null) signature.Append('|').Append(model).Append(':').Append(File.GetLastWriteTimeUtc(model).Ticks);

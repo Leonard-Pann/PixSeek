@@ -1,7 +1,6 @@
 using Microsoft.Data.Sqlite;
 using PixSeek.Core;
 using PixSeek.Infrastructure;
-using PixSeek.Media;
 using Xunit;
 
 namespace PixSeek.Tests;
@@ -68,12 +67,10 @@ public sealed class RegressionDatabaseTests(TestEnvironment e) : IClassFixture<T
     [Fact]
     public void CodecDefaults_AlwaysDeferToAutomaticSelection()
     {
-        var policy = new CompressionCodecPolicy();
-        var capabilities = new ToolCapabilities("", "", "libsvtav1", true, true, "", "");
-        Assert.Equal("auto", policy.ImageDefault(capabilities));
-        Assert.Equal("auto", policy.VideoDefault(capabilities));
-        Assert.Equal("auto", policy.ImageDefault(capabilities with { Jxl = false }));
-        Assert.Equal("auto", policy.ImageDefault(null));
-        Assert.Equal("auto", policy.VideoDefault(capabilities with { Av1Encoder = null }));
+        var defaults = new CompressionOptions();
+        Assert.Equal(CompressionCodecs.Auto, defaults.ImageCodec);
+        Assert.Equal(CompressionCodecs.Auto, defaults.VideoCodec);
+        Assert.Equal(CompressionCodecs.Auto, CompressionCodecs.Normalize(null));
+        Assert.Equal(CompressionCodecs.Auto, CompressionCodecs.Normalize("  "));
     }
 }

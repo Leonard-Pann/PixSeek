@@ -284,7 +284,6 @@ public sealed class FfmpegService(NativeTools tools, ProcessRunner runner)
         return Enumerable.Range(0, count).Select(i => (long)Math.Clamp(i * step, 0, Math.Max(0, duration - 100))).ToArray();
     }
 
-    public Task VerifyDecodeAsync(string file, CancellationToken ct) => VerifyDecodeStatisticsAsync(file, ct);
     public async Task<(int Frames, long DurationMilliseconds)> VerifyDecodeStatisticsAsync(string file, CancellationToken ct)
     {
         var output = await runner.CheckedAsync(tools.PathFor("ffmpeg"),

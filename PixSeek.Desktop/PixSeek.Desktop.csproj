@@ -3,7 +3,6 @@
     <RootNamespace>PixSeek</RootNamespace>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
     <AssemblyName>PixSeek</AssemblyName>
     <PackageId>PixSeek.Desktop</PackageId>
     <PixSeekNativeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</PixSeekNativeRid>
@@ -27,7 +26,6 @@
   <ItemGroup>
     <None Include="../runtimes/$(PixSeekNativeRid)/native/**/*" Exclude="../runtimes/**/*.lib;../runtimes/**/*.jar;../runtimes/**/cmake/**/*;../runtimes/**/pkgconfig/**/*;../runtimes/**/ffplay*;../runtimes/**/.gitkeep" Link="runtimes/$(PixSeekNativeRid)/native/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../licenses/**/*" Link="licenses/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <None Include="../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-  <Import Project="../build/ModelAssets.targets" />
+  <Import Project="../tools/PixSeek.Build/ModelAssets.targets" />
 </Project>

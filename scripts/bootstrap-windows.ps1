@@ -1,6 +1,6 @@
 param([string]$Rid = 'win-x64')
 $ErrorActionPreference = 'Stop'
-if ($Rid -ne 'win-x64') { throw 'Le bootstrap validé cible win-x64. Voir docs/CROSS_PLATFORM.md.' }
+if ($Rid -ne 'win-x64') { throw 'Le bootstrap validé cible win-x64. Voir docs/BUILD.md.' }
 $repo = Split-Path $PSScriptRoot -Parent
 $native = Join-Path $repo "runtimes/$Rid/native"
 $cache = Join-Path $repo 'artifacts/downloads'
@@ -23,7 +23,7 @@ foreach ($tool in $lock) {
     } elseif ($tool.name -eq 'imagemagick') {
         Get-ChildItem $extracted -Recurse -File | Where-Object { $_.Name -eq 'magick.exe' -or $_.Extension -in @('.xml','.icc','.dll','.txt','.md') } | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $native -Force }
     } elseif ($tool.name -eq 'libjxl') {
-        foreach ($exe in @('cjxl.exe','djxl.exe')) { Get-ChildItem $extracted -Recurse -Filter $exe | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $native -Force } }
+        foreach ($exe in @('cjxl.exe','djxl.exe','ssimulacra2.exe')) { Get-ChildItem $extracted -Recurse -Filter $exe | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $native -Force } }
         Get-ChildItem $extracted -Recurse -File | Where-Object Name -match 'LICENSE|COPYING' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $native "libjxl-$($_.Name)") -Force }
     } else {
         Get-ChildItem $extracted -Recurse -Filter 'vec0.dll' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $native -Force }

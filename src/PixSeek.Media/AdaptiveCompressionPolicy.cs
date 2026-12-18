@@ -3,34 +3,27 @@ using PixSeek.Core;
 namespace PixSeek.Media;
 
 /// <summary>Versioned product heuristics, not universal just-noticeable-difference thresholds.</summary>
-public sealed record QualityTargets(double ImageScore, double ImageWindowScore, double VideoMean, double VideoPercentile5, double? Butteraugli);
+public sealed record QualityTargets(double VideoMean, double VideoPercentile5);
 public static class AdaptiveCompressionPolicy
 {
     public const string Version = "adaptive-v2.1-complete-export";
     private static readonly double[] Anchors = [0, 35, 65, 90, 100];
     public static double PresetQuality(CompressionPreset preset) => (int)preset switch { 0 => 90, 2 => 35, _ => 65 };
-    public static QualityTargets Targets(double quality)
-    {
-        quality = Math.Clamp(quality, 0, 100);
-        return new(Interpolate(quality, [50, 75, 85, 90, 95]), Interpolate(quality, [40, 65, 80, 85, 90]),
-            Interpolate(quality, [75, 90, 95, 98, 99]), Interpolate(quality, [60, 82, 90, 95, 97]),
-            quality >= 90 ? 1 - (quality - 90) * .05 : null);
-    }
-    public static double Interpolate(double quality, IReadOnlyList<double> values)
+    public static QualityTargets Targets(double quality) => new(
+        Interpolate(quality, [75, 90, 95, 98, 99]),
+        Interpolate(quality, [60, 82, 90, 95, 97]));
+
+    private static double Interpolate(double quality, IReadOnlyList<double> values)
     {
         quality = Math.Clamp(quality, 0, 100);
         for (var i = 1; i < Anchors.Length; i++)
             if (quality <= Anchors[i]) return values[i - 1] + (values[i] - values[i - 1]) * (quality - Anchors[i - 1]) / (Anchors[i] - Anchors[i - 1]);
         return values[^1];
     }
-    public static TimeSpan Budget(MediaMetadata media, MediaType type) => TimeSpan.FromSeconds(type == MediaType.Video
-        ? Math.Max(5, media.DurationMilliseconds / 1000d * .3)
-        : Math.Clamp(5 * (double)media.Width * media.Height / 12_000_000, 1, 10));
+    public static TimeSpan VideoBudget(MediaMetadata media) =>
+        TimeSpan.FromSeconds(Math.Max(5, media.DurationMilliseconds / 1000d * .3));
     public static double Seed(EncoderDescriptor encoder, double quality)
     {
-        if (encoder.CodecId == "jxl") return Interpolate(quality, [5, 2.5, 1, .5, .2]);
-        if (encoder.CodecId is "avif" or "heic") return Interpolate(quality, [35, 65, 80, 90, 95]);
-        if (encoder.CodecId == "png") return 6;
         double[]? points = encoder.Id switch
         {
             "av1_nvenc" => [32, 25, 18], "hevc_nvenc" => [30, 24, 18], "h264_nvenc" => [27, 21, 16],
@@ -46,16 +39,8 @@ public static class AdaptiveCompressionPolicy
     }
     public static double Snap(EncoderDescriptor encoder, double quality) => Math.Clamp(
         Math.Round(quality / Math.Max(.001, encoder.Step)) * Math.Max(.001, encoder.Step), encoder.Minimum, encoder.Maximum);
-    public static double Improve(EncoderDescriptor e, double q) => e.CodecId switch
-    {
-        "jxl" => Math.Max(0, q * .65), "avif" or "heic" => Math.Min(100, q + 8),
-        _ => Snap(e, q + (e.LowerIsBetter ? -4 : 4))
-    };
-    public static double CompressMore(EncoderDescriptor e, double q) => e.CodecId switch
-    {
-        "jxl" => Math.Min(25, q * 1.3), "avif" or "heic" => Math.Max(0, q - 5),
-        _ => Snap(e, q + (e.LowerIsBetter ? 4 : -4))
-    };
+    public static double Improve(EncoderDescriptor e, double q) => Snap(e, q + (e.LowerIsBetter ? -4 : 4));
+    public static double CompressMore(EncoderDescriptor e, double q) => Snap(e, q + (e.LowerIsBetter ? 4 : -4));
     public static IReadOnlyList<SampleWindow> SampleWindows(double duration, bool final = false, bool perceptual = false)
     {
         if (duration <= 0) return [];

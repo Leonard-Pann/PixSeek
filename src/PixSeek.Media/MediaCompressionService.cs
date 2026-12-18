@@ -7,15 +7,8 @@ using PixSeek.Infrastructure;
 
 namespace PixSeek.Media;
 public sealed record FolderAnalysis(int Photos, int Videos, long Bytes, IReadOnlyDictionary<string, int> Formats);
-public sealed class MediaCompressionService
+public sealed class MediaCompressionService(LibraryDatabase db, MediaEncoder encoder)
 {
-    private readonly LibraryDatabase db;
-    private readonly MediaEncoder encoder;
-    public MediaCompressionService(LibraryDatabase db, ImageMagickService images, FfprobeService probe, MediaEncoder encoder, CompressionProfileResolver resolver)
-    {
-        this.db = db;
-        this.encoder = encoder;
-    }
     public async Task<FolderAnalysis> AnalyzeAsync(string directory, bool recursive, CancellationToken ct, string? destinationDirectory = null)
     {
         var excluded = destinationDirectory == null ? Array.Empty<string>() : new[] { Path.GetFullPath(destinationDirectory) };

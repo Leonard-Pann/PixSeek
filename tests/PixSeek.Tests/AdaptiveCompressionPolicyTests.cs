@@ -8,27 +8,26 @@ namespace PixSeek.Tests;
 public sealed class AdaptiveCompressionPolicyTests
 {
     [Theory]
-    [InlineData(CompressionPreset.PerceptualLossless, 90, 90, 85, 98, 95, 1d)]
-    [InlineData(CompressionPreset.Quality, 65, 85, 80, 95, 90, null)]
-    [InlineData(CompressionPreset.BestCompression, 35, 75, 65, 90, 82, null)]
-    public void Presets_HaveExplicitPerceptualTargets(CompressionPreset preset, double quality, double image,
-        double imageWindow, double videoMean, double videoP5, double? butteraugli)
+    [InlineData(CompressionPreset.PerceptualLossless, 90, 98, 95)]
+    [InlineData(CompressionPreset.Quality, 65, 95, 90)]
+    [InlineData(CompressionPreset.BestCompression, 35, 90, 82)]
+    public void Presets_SelectPhotoModeAndVideoTargets(CompressionPreset preset, double quality, double videoMean, double videoP5)
     {
         Assert.Equal(quality, AdaptiveCompressionPolicy.PresetQuality(preset));
-        Assert.Equal(new QualityTargets(image, imageWindow, videoMean, videoP5, butteraugli), AdaptiveCompressionPolicy.Targets(quality));
+        Assert.Equal(preset, PhotoCompressionPolicy.ModeForQuality(quality));
+        Assert.Equal(new QualityTargets(videoMean, videoP5), AdaptiveCompressionPolicy.Targets(quality));
     }
 
     [Theory]
-    [InlineData(-100, 50, 40, 75, 60, null)]
-    [InlineData(0, 50, 40, 75, 60, null)]
-    [InlineData(50, 80, 72.5, 92.5, 86, null)]
-    [InlineData(77.5, 87.5, 82.5, 96.5, 92.5, null)]
-    [InlineData(95, 92.5, 87.5, 98.5, 96, .75)]
-    [InlineData(100, 95, 90, 99, 97, .5)]
-    [InlineData(150, 95, 90, 99, 97, .5)]
-    public void AutoSlider_InterpolatesTargets_AndClampsEndpoints(double quality, double image, double imageWindow,
-        double videoMean, double videoP5, double? butteraugli) =>
-        Assert.Equal(new QualityTargets(image, imageWindow, videoMean, videoP5, butteraugli), AdaptiveCompressionPolicy.Targets(quality));
+    [InlineData(-100, 75, 60)]
+    [InlineData(0, 75, 60)]
+    [InlineData(50, 92.5, 86)]
+    [InlineData(77.5, 96.5, 92.5)]
+    [InlineData(95, 98.5, 96)]
+    [InlineData(100, 99, 97)]
+    [InlineData(150, 99, 97)]
+    public void AutoSlider_InterpolatesVideoTargets_AndClampsEndpoints(double quality, double videoMean, double videoP5) =>
+        Assert.Equal(new QualityTargets(videoMean, videoP5), AdaptiveCompressionPolicy.Targets(quality));
 
     [Fact]
     public void IncreasingAutoQuality_NeverRelaxesAnyFidelityThreshold()
@@ -37,11 +36,8 @@ public sealed class AdaptiveCompressionPolicyTests
         for (var quality = 1; quality <= 100; quality++)
         {
             var current = AdaptiveCompressionPolicy.Targets(quality);
-            Assert.True(current.ImageScore >= previous.ImageScore);
-            Assert.True(current.ImageWindowScore >= previous.ImageWindowScore);
             Assert.True(current.VideoMean >= previous.VideoMean);
             Assert.True(current.VideoPercentile5 >= previous.VideoPercentile5);
-            if (current.Butteraugli != null && previous.Butteraugli != null) Assert.True(current.Butteraugli <= previous.Butteraugli);
             previous = current;
         }
     }

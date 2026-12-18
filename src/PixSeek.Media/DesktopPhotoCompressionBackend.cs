@@ -6,12 +6,12 @@ namespace PixSeek.Media;
 
 /// <summary>CLI adapters for the staged Windows/Linux tools; the search itself lives in PixSeek.Core.</summary>
 public sealed class DesktopPhotoCompressionBackend(EncodingRequest request, NativeTools tools, ProcessRunner runner,
-    ImageMagickService images, PhotoMetadataService metadata, CompressionProfileResolver resolver) : IPhotoCompressionBackend
+    ImageMagickService images, PhotoMetadataService metadata) : IPhotoCompressionBackend
 {
     public async Task<IPhotoCompressionSession> OpenAsync(string source, string workspace, CancellationToken ct)
     {
         if (tools.Capabilities?.ImageMetrics != true) throw new NotSupportedException("SSIMULACRA2 requis pour la compression automatique des photos.");
-        var session = new Session(request, tools, runner, images, metadata, resolver, workspace);
+        var session = new Session(request, tools, runner, images, metadata, workspace);
         await session.InitializeAsync(ct);
         return session;
     }
@@ -21,7 +21,7 @@ public sealed class DesktopPhotoCompressionBackend(EncodingRequest request, Nati
         var encoder = Encoder(candidate.Codec);
         var mode = PhotoCompressionPolicy.ModeForQuality(request.Options.ImageAutoQuality);
         var swap = !candidate.ReversibleJpeg && request.Metadata.Technical.Orientation is >= 5 and <= 8;
-        return resolver.CreateAutomaticPhoto(request, encoder, candidate.Parameter,
+        return CompressionProfileResolver.CreateAutomaticPhoto(request, encoder, candidate.Parameter,
             swap ? request.Metadata.Height : request.Metadata.Width, swap ? request.Metadata.Width : request.Metadata.Height,
             PhotoCompressionPolicy.Settings(candidate.Codec, mode), candidate.ReversibleJpeg);
     }
@@ -31,7 +31,7 @@ public sealed class DesktopPhotoCompressionBackend(EncodingRequest request, Nati
     internal static string CodecId(PhotoCodec codec) => codec switch { PhotoCodec.Jxl => "jxl", PhotoCodec.Avif => "avif", _ => "heic" };
 
     private sealed class Session(EncodingRequest request, NativeTools tools, ProcessRunner runner, ImageMagickService images,
-        PhotoMetadataService metadata, CompressionProfileResolver resolver, string workspace) : IPhotoCompressionSession
+        PhotoMetadataService metadata, string workspace) : IPhotoCompressionSession
     {
         private readonly string reference = Path.Combine(workspace, "photo-reference.png");
         private readonly List<(string Input, string[] References, PhotoRectangle Evaluation)> samples = [];
@@ -48,17 +48,30 @@ public sealed class DesktopPhotoCompressionBackend(EncodingRequest request, Nati
             snapshot = await metadata.ReadAsync(request.SourcePath, ct);
             AvailableCodecs = new[] { PhotoCodec.Jxl, PhotoCodec.Avif, PhotoCodec.Heif }
                 .Where(c => tools.Capabilities!.Encoders.Any(e => e.Available && e.Id == EncoderId(c))).ToArray();
-            var unsupported = request.Metadata.Technical.BitDepth is < 1 or > 16 ? "Profondeur source non prise en charge : original conservé."
+            var unsupported = request.Metadata.Technical.BitDepth is < 1 or > 16 ||
+                (AvailableCodecs.Contains(PhotoCodec.Jxl) && request.Metadata.Technical.BitDepth is not (8 or 16))
+                ? "Profondeur source non prise en charge par la référence PNG : original conservé."
                 : request.Metadata.Technical.ColorSpace.ToLowerInvariant() is not ("srgb" or "rgb" or "gray" or "") ? "Espace couleur source non pris en charge : original conservé." : null;
             if (unsupported != null)
             {
                 Source = new(request.Metadata.Width, request.Metadata.Height, new FileInfo(request.SourcePath).Length, IsJpeg(), unsupported);
                 return;
             }
+            // ImageMagick may otherwise turn opaque RGBA into grayscale, or retain an
+            // obsolete EXIF rotation on a raster whose pixels are already oriented.
+            var gray = request.Metadata.Technical.ColorSpace.Equals("gray", StringComparison.OrdinalIgnoreCase);
+            // JXL's ping result can say RGB for a grayscale ICC. For images without
+            // alpha let the fully decoded pixels determine the PNG colour type.
+            string[] preserveAlpha = request.Metadata.HasAlpha
+                ? ["-define", gray ? "png:color-type=4" : "png:color-type=6"] : [];
             await images.RunAsync(["-limit", "memory", "256MiB", "-limit", "map", "512MiB", request.SourcePath,
-                "-auto-orient", "-depth", Depth, "-define", "png:compression-level=1", "-define", "png:exclude-chunks=date,time", reference], ct);
+                "-auto-orient", "+profile", "exif,xmp", "-depth", Depth, .. preserveAlpha,
+                "-define", "png:compression-level=1", "-define", "png:exclude-chunks=date,time", reference], ct);
             normalized = await images.IdentifyAsync(reference, ct);
-            Source = new(normalized.Width, normalized.Height, new FileInfo(request.SourcePath).Length, IsJpeg());
+            // JPEG reconstruction preserves the original EXIF orientation. Some JXL
+            // viewers ignore it, so only offer that candidate for upright JPEGs.
+            Source = new(normalized.Width, normalized.Height, new FileInfo(request.SourcePath).Length,
+                IsJpeg() && snapshot.Orientation == 1);
             if (request.Metadata.HasAlpha) alphaSignature = await images.AlphaSignatureAsync(reference, false, ct);
         }
         private string Depth => request.Metadata.Technical.BitDepth <= 8 ? "8" : "16";
@@ -106,7 +119,7 @@ public sealed class DesktopPhotoCompressionBackend(EncodingRequest request, Nati
                     var decoded = stem + ".png";
                     try
                     {
-                        var plan = resolver.CreateAutomaticPhoto(request, encoder, parameter, PhotoCompressionPolicy.RegionSize, PhotoCompressionPolicy.RegionSize, settings);
+                        var plan = CompressionProfileResolver.CreateAutomaticPhoto(request, encoder, parameter, PhotoCompressionPolicy.RegionSize, PhotoCompressionPolicy.RegionSize, settings);
                         await EncodeAsync(plan, sample.Input, encoded, ct);
                         await DecodeAsync(encoded, decoded, sample.Evaluation, ct);
                         minimum = Math.Min(minimum, await ScoreAsync(sample.References, decoded, stem, ct));
@@ -118,7 +131,7 @@ public sealed class DesktopPhotoCompressionBackend(EncodingRequest request, Nati
             var finalStem = Path.Combine(workspace, "photo-candidate-" + sequence++);
             var output = finalStem + CompressionProfileResolver.Extension(encoder.CodecId);
             var fullDecoded = finalStem + ".png";
-            var command = resolver.CreateAutomaticPhoto(request, encoder, parameter,
+            var command = CompressionProfileResolver.CreateAutomaticPhoto(request, encoder, parameter,
                 reversibleJpeg ? request.Metadata.Width : normalized.Width, reversibleJpeg ? request.Metadata.Height : normalized.Height, settings, reversibleJpeg);
             await EncodeAsync(command, reversibleJpeg ? request.SourcePath : reference, output, ct);
             if (reversibleJpeg) await VerifyJpegAsync(output, finalStem + ".jpg", ct);

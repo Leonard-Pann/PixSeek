@@ -48,7 +48,7 @@ public sealed partial class UiTests
         await UntilAsync(() => vm.Viewer.RenderedVideoFrames > 0);
         Assert.Equal(180, vm.Viewer.Image!.PixelSize.Width);
         Assert.Equal(320, vm.Viewer.Image.PixelSize.Height);
-        Capture(window, "pixseek-phone-video-letterbox");
+        AssertRendered(window);
         await UntilAsync(() => vm.Viewer.HasEnded);
         Assert.False(vm.Viewer.IsPlaying);
         Assert.Equal(vm.Viewer.Duration, vm.Viewer.Position);
@@ -148,7 +148,7 @@ public sealed partial class UiTests
         Assert.True(last.Cards.Count < last.Columns);
         window.UpdateLayout();
         Assert.All(list.GetRealizedContainers().SelectMany(c => c.GetVisualDescendants().OfType<UniformGrid>()), grid => Assert.Equal(7, grid.Columns));
-        Capture(window, "pixseek-infinite-gallery");
+        AssertRendered(window);
         vm.Stop();
         window.Close();
     }

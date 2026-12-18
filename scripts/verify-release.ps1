@@ -23,7 +23,7 @@ foreach ($entry in @(
         if ($file.FullName -notin $expected) { throw "Actif inattendu : $($file.FullName)" }
     }
 }
-foreach ($file in @('LICENSE','THIRD_PARTY_NOTICES.md','licenses/Apache-2.0.txt','licenses/LGPL-2.1.txt','licenses/YuNet-MIT.txt')) {
+foreach ($file in @('LICENSE','licenses/README.md','licenses/Apache-2.0.txt','licenses/LGPL-2.1.txt','licenses/YuNet-MIT.txt')) {
     if (!(Test-Path -LiteralPath (Join-Path $Path $file))) { throw "Licence ou notice absente : $file" }
 }
 foreach ($unexpected in @('models/siglip2','models/weights','pixseek.db','settings.json','cache','logs','runtimes/win-x64/native/ffplay.exe')) {

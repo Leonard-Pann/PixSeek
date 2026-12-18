@@ -20,7 +20,7 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
     {
         var fingerprint = CacheKey();
         Directory.CreateDirectory(tools.CacheDirectory);
-        var cache = Path.Combine(tools.CacheDirectory, "encoder-capabilities-v5.json");
+        var cache = Path.Combine(tools.CacheDirectory, $"encoder-capabilities-v{Schema}.json");
         try
         {
             if (File.Exists(cache))
@@ -64,13 +64,12 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
             var heic = await ProbeImage("heif-enc", "heif-dec", png, Path.Combine(work, "probe.heic"), ["-q", "75", "-o", Path.Combine(work, "probe.heic"), png], [Path.Combine(work, "probe.heic"), Path.Combine(work, "heic-decoded.png")], ct);
             rows.Add(new() { Id = "heif-enc", CodecId = CompressionCodecs.Heic, Tool = "heif-enc", QualityName = "Quality", Minimum = 0, Maximum = 100, LowerIsBetter = false, DefaultQuality = 75, RateControl = "quality", Available = heic == null, UnavailableReason = heic, Version = FirstLine(await Describe("heif-enc", ["--version"], ct)), PixelFormats = ["rgb", "rgba", "rgb16", "rgba16"] });
             var ssim = pngReason == null && await ProbeMetric("ssimulacra2", [png, png], 99, 101, ct);
-            var butter = pngReason == null && await ProbeMetric("butteraugli", [png, png], 0, .001, ct);
             var model1080 = tools.ModelPath("vmaf_v1.0.16_3d0h.json");
             var model4k = tools.ModelPath("vmaf_v1.0.16_1d5h_2160.json");
             var vmaf = model1080 != null && model4k != null && await ProbeVmaf(work, model1080, model4k, ct);
             var result = new ToolCapabilities(FirstLine(ff), FirstLine(im), rows.FirstOrDefault(x => x.Available && x.CodecId == CompressionCodecs.Av1)?.Id, jxl == null, avif == null, tools.NativeDirectory, details.ToString())
             {
-                Encoders = rows, Heic = heic == null, ImageMetrics = ssim, Butteraugli = butter, VideoMetrics = vmaf,
+                Encoders = rows, Heic = heic == null, ImageMetrics = ssim, VideoMetrics = vmaf,
                 Vmaf1080Model = model1080, Vmaf4kModel = model4k, Fingerprint = fingerprint
             };
             try
@@ -220,11 +219,11 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
     private string CacheKey()
     {
         var value = new StringBuilder($"schema={Schema}|{RuntimeInformation.OSDescription}|{RuntimeInformation.ProcessArchitecture}|cpu={Environment.ProcessorCount}");
-        foreach (var name in new[] { "ffmpeg", "ffprobe", "magick", "cjxl", "djxl", "avifenc", "avifdec", "heif-enc", "heif-dec", "ssimulacra2", "butteraugli", "vmaf", "exiftool" })
+        foreach (var name in NativeTools.EncoderTools)
         {
             AppendFileMetadata(value, tools.PathFor(name));
         }
-        foreach (var name in new[] { "vmaf_v1.0.16_3d0h.json", "vmaf_v1.0.16_1d5h_2160.json" })
+        foreach (var name in NativeTools.VmafModels)
         {
             var model = tools.ModelPath(name);
             if (model != null) AppendFileMetadata(value, model);

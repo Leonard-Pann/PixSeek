@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <PixSeekRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..'))</PixSeekRepositoryRoot>
+    <PixSeekRepositoryRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../..'))</PixSeekRepositoryRoot>
   </PropertyGroup>
   <Target Name="BuildPixSeekModelTask">
     <MSBuild Projects="$(MSBuildThisFileDirectory)PixSeek.Build.csproj" Targets="Restore;Build"

@@ -3,7 +3,12 @@ $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 $native=Join-Path $repo "runtimes/$Rid/native"
 $manifest=Join-Path $repo "tools/binaries/$Rid.lock.json"
-if(!$SkipBootstrap){& "$PSScriptRoot/bootstrap-unix.ps1" -Rid $Rid}
+if (!$SkipBootstrap) {
+    & "$PSScriptRoot/bootstrap-unix.ps1" -Rid $Rid
+} else {
+    dotnet build "$repo/tools/PixSeek.Packaging/PixSeek.Packaging.csproj" -c Release -v quiet
+    if ($LASTEXITCODE) { throw 'Compilation de l''outil de publication échouée.' }
+}
 foreach($name in @('ffmpeg','ffprobe','magick','cjxl','djxl','native-dependencies.json')) {
  if(!(Test-Path -LiteralPath (Join-Path $native $name))){throw "Dépendance native absente : $name"}
 }

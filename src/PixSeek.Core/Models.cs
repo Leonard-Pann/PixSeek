@@ -59,7 +59,6 @@ public sealed record ToolCapabilities(string FfmpegVersion, string MagickVersion
     public IReadOnlyList<EncoderDescriptor> Encoders { get; init; } = [];
     public bool Heic { get; init; }
     public bool ImageMetrics { get; init; }
-    public bool Butteraugli { get; init; }
     public bool VideoMetrics { get; init; }
     public string? Vmaf1080Model { get; init; }
     public string? Vmaf4kModel { get; init; }

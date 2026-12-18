@@ -13,34 +13,20 @@ public sealed record CompressionPlan(string Extension, string Tool, IReadOnlyLis
     public int Height { get; init; }
     public string PixelFormat { get; init; } = "";
     public bool NormalizesOrientation { get; init; }
-    public bool ConvertsToSrgb { get; init; }
     public bool IsVideoCopy { get; init; }
     public IReadOnlyList<AudioEncodingPlan> AudioPlans { get; init; } = [];
 }
 
 /// <summary>Pure command assembly. Quality search happens once, asynchronously, in the planner.</summary>
-public sealed class CompressionProfileResolver(NativeTools tools)
+public static class CompressionProfileResolver
 {
     public const string Input = "{pixseek-input}", Output = "{pixseek-output}";
-    internal NativeTools Tools => tools;
     public static CompressionPlan Skip(string reason) => new("", "", [], false, false, reason);
-    public CompressionPlan Resolve(EncodingRequest r)
-    {
-        var codec = CompressionCodecs.Normalize(r.MediaType == MediaType.Image ? r.Options.ImageCodec : r.Options.VideoCodec);
-        if (codec == "original") return Skip("Keep original : média intégralement conservé sur demande.");
-        if (codec == "auto") return Skip("La sélection Auto nécessite la préparation adaptative asynchrone.");
-        var id = r.MediaType == MediaType.Image ? r.Options.ImageEncoderId : r.Options.VideoEncoderId;
-        var e = tools.Capabilities?.Encoders.FirstOrDefault(e => e.Available && e.CodecId == codec && (id == null || e.Id == id));
-        if (e == null) return Skip("Codec ou encodeur demandé indisponible : " + (id ?? codec));
-        var q = r.MediaType == MediaType.Image ? r.Options.ImageNativeQuality ?? r.Options.Distance ?? r.Options.ImageQuality ?? e.DefaultQuality
-            : r.Options.VideoNativeQuality ?? r.Options.Crf ?? e.DefaultQuality;
-        return Bind(Create(r, e, q, r.Metadata.Width, r.Metadata.Height), r.SourcePath, r.DestinationPath);
-    }
     public static CompressionPlan Bind(CompressionPlan p, string source, string destination) => p with
     {
         Arguments = p.Arguments.Select(a => a == Input ? source : a == Output ? destination : a).ToArray()
     };
-    public CompressionPlan Create(EncodingRequest r, EncoderDescriptor e, double q, int width, int height,
+    public static CompressionPlan Create(EncodingRequest r, EncoderDescriptor e, double q, int width, int height,
         bool lossless = false, bool reversible = false, bool copyVideo = false)
     {
         if (!double.IsFinite(q) || q < e.Minimum || q > e.Maximum) throw new ArgumentOutOfRangeException(nameof(q), $"{e.Id} : {e.Minimum}–{e.Maximum} {e.QualityName}.");
@@ -48,12 +34,12 @@ public sealed class CompressionProfileResolver(NativeTools tools)
         {
             CodecId = e.CodecId, EncoderId = e.Id, RateControl = e.RateControl, NativeQuality = q, Width = width, Height = height,
             NormalizesOrientation = r.MediaType == MediaType.Image && !reversible,
-            ConvertsToSrgb = r.MediaType == MediaType.Image && !r.Options.KeepMetadata && !reversible, IsVideoCopy = copyVideo
+            IsVideoCopy = copyVideo
         };
         return r.MediaType == MediaType.Image ? Image(r, e, p) : Video(r, e, p);
     }
     public static string Extension(string codec) => codec switch { "jxl" => ".jxl", "avif" => ".avif", "heic" => ".heic", "png" => ".png", _ => ".mkv" };
-    public CompressionPlan CreateAutomaticPhoto(EncodingRequest request, EncoderDescriptor encoder, double value,
+    public static CompressionPlan CreateAutomaticPhoto(EncodingRequest request, EncoderDescriptor encoder, double value,
         int width, int height, PhotoCompressionSettings settings, bool reversible = false)
     {
         var plan = Create(request with { Options = request.Options with { Effort = 5 } }, encoder, value,
@@ -61,7 +47,7 @@ public sealed class CompressionProfileResolver(NativeTools tools)
         var threads = Math.Max(1, Math.Min(4, Environment.ProcessorCount)).ToString(CultureInfo.InvariantCulture);
         var q = Number(value);
         var gray = request.Metadata.Technical.ColorSpace.Equals("gray", StringComparison.OrdinalIgnoreCase);
-        return plan with { ConvertsToSrgb = false, Arguments = encoder.Id switch
+        return plan with { Arguments = encoder.Id switch
         {
             "cjxl" => [Input, Output, "-d", q, "-e", "5", "--num_threads=" + threads,
                 "--lossless_jpeg=" + (reversible ? "1" : "0"), "--container=1"],
@@ -173,5 +159,4 @@ public sealed class CompressionProfileResolver(NativeTools tools)
         };
     }
     public static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
-    public static string DisplayCommand(CompressionPlan p) => p.SkipReason ?? p.Tool + " " + string.Join(" ", p.Arguments.Select(a => "\"" + a.Replace("\"", "\\\"") + "\""));
 }

@@ -90,7 +90,7 @@ public sealed class CompressionSettingsTests
         var paths = new TestPaths();
         var settings = new SettingsStore(paths);
         var tools = new NativeTools(paths, new ProcessRunner(NullLogger<ProcessRunner>.Instance));
-        var vm = new OptimizerViewModel(null!, settings, tools, new CompressionCodecPolicy(), null!);
+        var vm = new OptimizerViewModel(null!, settings, tools, null!);
         vm.LoadSettings();
         Assert.Equal("auto", vm.ImageCodec);
         Assert.Equal("auto", vm.VideoCodec);

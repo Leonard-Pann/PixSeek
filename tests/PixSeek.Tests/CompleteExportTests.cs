@@ -18,9 +18,8 @@ public sealed class CompleteExportTests
         var runner = new ProcessRunner(NullLogger<ProcessRunner>.Instance);
         var tools = new NativeTools(paths, runner);
         var images = new ImageMagickService(tools, runner); var probe = new FfprobeService(tools, runner);
-        var resolver = new CompressionProfileResolver(tools);
-        var encoder = new MediaEncoder(tools, runner, resolver, new(images, probe, new(tools, runner), tools, runner));
-        return (paths, db, encoder, new(db, images, probe, encoder, resolver));
+        var encoder = new MediaEncoder(tools, runner, new(images, probe, new(tools, runner), tools, runner));
+        return (paths, db, encoder, new(db, encoder));
     }
     private static async Task<string> Write(string directory, string name, string content)
     {

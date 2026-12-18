@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.Styling;
@@ -38,20 +37,14 @@ public sealed class MobileUiTests(TestEnvironment e) : IClassFixture<TestEnviron
         model.OpenAddCommand.Execute(null); window.UpdateLayout();
         foreach (var key in new[] { "DeviceGallery", "DeviceAlbums", "PickMedia", "BrowseFolder" })
             Assert.Contains(shell.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == model.Text[key]);
-        Capture(window, Path.Combine(e.Root, "artifacts", "android", "phone-import.png"));
+        UiTests.AssertRendered(window);
         model.ClosePanelCommand.Execute(null);
         Application.Current.RequestedThemeVariant = ThemeVariant.Dark;
-        Capture(window, Path.Combine(e.Root, "artifacts", "android", "phone-gallery.png"));
+        UiTests.AssertRendered(window);
         model.OpenPersonCommand.Execute(null); window.UpdateLayout();
         Assert.True(model.PersonOpen);
         Assert.Contains(shell.GetVisualDescendants().OfType<TextBox>(), t => t.PlaceholderText == model.Text["PersonNames"]);
         model.ClosePanelCommand.Execute(null); window.Close();
-    }
-    private static void Capture(Window window, string path)
-    {
-        window.UpdateLayout(); AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-        using var bitmap = window.CaptureRenderedFrame();
-        Assert.NotNull(bitmap); Directory.CreateDirectory(Path.GetDirectoryName(path)!); bitmap.Save(path, PngBitmapEncoderOptions.Default);
     }
     [AvaloniaFact]
     public async Task PhotoExportUsesSelectedPhotosAndSurvivesItsOwnDestinationPicker()

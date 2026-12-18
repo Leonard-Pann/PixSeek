@@ -95,7 +95,6 @@ public sealed record PerceptualQualityReport
     public double Score { get; init; }
     public double MinimumWindowScore { get; init; }
     public double? Percentile5 { get; init; }
-    public double? Butteraugli { get; init; }
     public string Details { get; init; } = "";
     public IReadOnlyList<QualityWindowResult> Windows { get; init; } = [];
 }
