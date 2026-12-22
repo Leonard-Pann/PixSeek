@@ -136,7 +136,7 @@ public sealed class MediaCompressionService(LibraryDatabase db, MediaEncoder enc
                     previousResults.TryGetValue(file, out var old);
                     if (old?.DestinationPath != null && destinations.CanUse(old.DestinationPath, file) && await OriginalMediaExporter.IsVerifiedAsync(old, ct))
                         result = old;
-                    else if (!MediaFormats.IsMedia(file))
+                    else if (!MediaFormats.IsMedia(file) && type != MediaType.Video)
                         result = await originals.CopyAsync(request,
                             ExportFileDiscovery.IsSidecar(file) ? "Fichier annexe de métadonnées ou de sous-titres." : "Format source sans chaîne de réencodage validée.", new Progress<EncodingProgress>(), ct);
                     else

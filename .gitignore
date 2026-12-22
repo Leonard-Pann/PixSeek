@@ -21,3 +21,4 @@ __pycache__/
 !/runtimes/*/native/.gitkeep
 /runtimes/*/applocal/*.dll
 /runtimes/android/*/*.so
+/runtimes/android-video/

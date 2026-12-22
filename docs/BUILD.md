@@ -14,11 +14,31 @@ Le premier amorçage utilise `curl.exe`, `tar` compatible 7z et les redistribuab
 dotnet run --project PixSeek.Desktop -c Release --no-build
 ```
 
-Le bootstrap installe les outils de base. Avant un nouvel amorçage, `./scripts/verify-dependencies.ps1` permet de contrôler une installation existante. Les outils avancés présents localement peuvent dépasser le contenu du verrou Windows. En particulier, AVIF, HEIF, ExifTool et les modèles VMAF ne sont pas tous fournis par ce script. Les conserver dans `runtimes/win-x64/native/`. La disponibilité réelle dépend des essais effectués par PixSeek.
+Le bootstrap installe les outils de base. Avant un nouvel amorçage, `./scripts/verify-dependencies.ps1` permet de contrôler une installation existante. Les outils avancés présents localement peuvent dépasser le contenu du verrou Windows. En particulier, AVIF, HEIF et ExifTool ne sont pas tous fournis par ce script. Les conserver dans `runtimes/win-x64/native/`. La disponibilité réelle dépend des essais effectués par PixSeek.
 
 La cible [ModelAssets.targets](../tools/PixSeek.Build/ModelAssets.targets) télécharge les fichiers manquants de XLM-R, YuNet et SFace dans `models/` puis vérifie taille et SHA-256. Les tests ajoutent SigLIP2. Les manifestes sont dans [tools/models](../tools/models). Pour préparer un modèle séparément, utiliser `./scripts/install-model.ps1 -Model siglip2` (ou `xlmr`, `faces`).
 
 Fermer la version Release en cours avant de reconstruire son exécutable. Pour publier la version autonome et vérifier ses modèles et notices, lancer `./scripts/publish-windows.ps1`. Le résultat se trouve dans `artifacts/publish/win-x64/`.
+
+## Dépendances de compression vidéo
+
+Les quatre modèles VMAF v1 sont intégrés dans PixSeek.Media. Windows utilise le filtre libvmaf de FFmpeg. Sous Linux x64, FFmpeg assure l’encodage et un second exécutable local, `ffmpeg-vmaf`, mesure les extraits. Android utilise FFmpeg et FFprobe compilés avec le NDK r29, MediaCodec, libvpx, dav1d, Opus et libvmaf.
+
+Les scripts de publication Linux et Android appellent `prepare-video-native.ps1`. À la première compilation des outils, installer Docker avec des conteneurs Linux x64. Le script vérifie les archives par SHA-256. Pour reconstruire après une modification de `native/video/`, lancer la commande de la plateforme concernée.
+
+```powershell
+./scripts/prepare-video-native.ps1 -Target linux-x64 -Force
+./scripts/prepare-video-native.ps1 -Target android -Force
+```
+
+La commande Linux s’exécute après `bootstrap-unix.ps1`. La commande Android produit les deux exécutables de chacune des quatre ABI dans `runtimes/android-video/`. Pour tester la compression sans modifier l’application installée, compiler en Debug avec `-p:VideoCompressionSmoke=true -r android-x64 -p:RuntimeIdentifiers=android-x64`, installer l’APK de test signé, puis lancer sur l’émulateur sélectionné.
+
+```powershell
+adb shell am start -n app.pixseek.videotest/app.pixseek.videotest.VideoCompressionSmokeActivity
+adb shell run-as app.pixseek.videotest cat no_backup/video-test.json
+```
+
+Le résultat apparaît à la fin du test. L’activité utilise le fichier privé `no_backup/input.mp4` s’il existe, sinon elle crée une séquence de six secondes.
 
 ## Linux et macOS
 

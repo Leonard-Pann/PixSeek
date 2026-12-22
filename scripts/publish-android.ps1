@@ -16,6 +16,7 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $AndroidSdkDirectory build-tools/36.0.0))) { throw 'Android SDK build-tools 36.0.0 required.' }
     if (!(Test-Path -LiteralPath (Join-Path $JavaSdkDirectory bin/keytool.exe))) { throw 'JDK 21 required.' }
     if (!$SkipPrepare) { & "$PSScriptRoot/prepare-android.ps1" }
+    & "$PSScriptRoot/prepare-video-native.ps1" -Target android
     $signing = (New-Item -ItemType Directory -Path artifacts/android/signing -Force).FullName
     if (!$KeyStore) { $KeyStore = Join-Path $signing pixseek-release.keystore }
     if (!$PasswordFile) { $PasswordFile = Join-Path $signing password.txt }
@@ -32,17 +33,16 @@ try {
     $env:PIXSEEK_ANDROID_SIGNING_PASSWORD = [IO.File]::ReadAllText($PasswordFile).Trim()
     # Shared net10.0 references need their RID build before the Android multi-ABI inner builds.
     foreach ($rid in $rids) {
-        foreach ($project in @('PixSeek.Core','PixSeek.Infrastructure','PixSeek.Inference','PixSeek.Mobile')) {
+        foreach ($project in @('PixSeek.Core','PixSeek.Infrastructure','PixSeek.Inference','PixSeek.Media','PixSeek.Mobile')) {
             dotnet build "src/$project/$project.csproj" -c Release -r $rid
             if ($LASTEXITCODE -ne 0) { throw "Shared build failed: $project $rid" }
         }
     }
-    $ridList = $rids -join '%3B'
-    $publishArguments = @('publish','PixSeek.Android/PixSeek.Android.csproj','-c','Release',"-p:RuntimeIdentifiers=$ridList",
+    $publishArguments = @('publish','PixSeek.Android/PixSeek.Android.csproj','-c','Release',
         "-p:AndroidSdkDirectory=$AndroidSdkDirectory", "-p:JavaSdkDirectory=$JavaSdkDirectory",
         '-p:AndroidKeyStore=true', "-p:AndroidSigningKeyStore=$KeyStore", "-p:AndroidSigningKeyAlias=$KeyAlias",
         '-p:AndroidSigningStorePass=env:PIXSEEK_ANDROID_SIGNING_PASSWORD', '-p:AndroidSigningKeyPass=env:PIXSEEK_ANDROID_SIGNING_PASSWORD')
-    if ($EmulatorOnly) { $publishArguments += @('-r','android-x64') }
+    if ($EmulatorOnly) { $publishArguments += @('-r','android-x64','-p:RuntimeIdentifiers=android-x64') }
     & dotnet @publishArguments
     if ($LASTEXITCODE -ne 0) { throw 'Android Release publish failed' }
     $signed = Get-ChildItem PixSeek.Android/bin/Release/net10.0-android36.0 -Recurse -Filter app.pixseek.mobile-Signed.apk | Sort-Object LastWriteTime -Descending | Select-Object -First 1

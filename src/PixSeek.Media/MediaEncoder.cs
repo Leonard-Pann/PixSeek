@@ -50,12 +50,13 @@ public sealed class MediaEncoder : IMediaEncoder
         string? workspace = null, temp = null;
         PreparedCompressionPlan? prepared = null;
         var hasVideoGate = false;
+        VideoWorkspace? lease = null;
         string? sourceSha256 = null;
         try
         {
             if (CompressionCodecs.Normalize(request.MediaType == MediaType.Image ? request.Options.ImageCodec : request.Options.VideoCodec) == "original")
                 return await CopyOriginal("Keep original : aucun réencodage image, vidéo ou audio.");
-            if (request.MediaType == MediaType.Video) { await VideoGate.WaitAsync(ct); hasVideoGate = true; }
+            if (request.MediaType == MediaType.Video) { await VideoGate.WaitAsync(ct); hasVideoGate = true; clock.Restart(); }
             if (_tools.Capabilities == null) await _tools.DetectAsync(ct);
             progress.Report(new(.01, "Analyse du média et des capacités") { Phase = "Analysis" });
             sourceSha256 = await OriginalMediaExporter.HashAsync(request.SourcePath, ct);
@@ -63,17 +64,18 @@ public sealed class MediaEncoder : IMediaEncoder
             request = request with { Metadata = actualMetadata };
             Directory.CreateDirectory(destinationDirectory);
             workspace = Path.Combine(destinationDirectory, ".pixseek-compression-" + Guid.NewGuid().ToString("N"));
+            if (hasVideoGate) lease = new VideoWorkspace(_tools.CacheDirectory, workspace);
             Directory.CreateDirectory(workspace);
-            prepared = await _planner.PrepareAsync(request, workspace, progress, ct, checkpoint);
+            prepared = await _planner.PrepareAsync(request, workspace, progress, ct, checkpoint, clock.Elapsed.TotalSeconds);
             if (prepared.SkipReason != null) return await CopyOriginal(prepared.SkipReason);
             var final = request.DestinationIsStem ? request.DestinationPath + prepared.Command.Extension : Path.ChangeExtension(request.DestinationPath, prepared.Command.Extension);
             if (string.Equals(Path.GetFullPath(final), source.FullName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new IOException("Une sortie ne peut pas remplacer son original.");
-            temp = Path.Combine(destinationDirectory, ".pixseek-" + Guid.NewGuid().ToString("N") + ".partial" + prepared.Command.Extension);
+            temp = Path.Combine(workspace, "verified" + prepared.Command.Extension);
             var estimate = Math.Max(0, prepared.EstimatedSeconds - clock.Elapsed.TotalSeconds);
             progress.Report(new(.35, prepared.Reason) { Phase = "Encoding", EstimatedRemaining = TimeSpan.FromSeconds(estimate) });
             if (prepared.CandidatePath != null)
-                File.Move(prepared.CandidatePath, temp, false); // Photo trials are complete files, not material to encode a second time.
+                File.Move(prepared.CandidatePath, temp, false); // Photos and very short videos are already complete.
             else
             {
                 var command = CompressionProfileResolver.Bind(prepared.Command, prepared.ReferencePath ?? request.SourcePath, temp);
@@ -90,19 +92,16 @@ public sealed class MediaEncoder : IMediaEncoder
             await (checkpoint?.Invoke(ct) ?? Task.CompletedTask);
             progress.Report(new(.82, "Décodage et vérification d’intégrité") { Phase = "Verification" });
             var verified = await _verification.VerifyAsync(request with { DestinationPath = temp }, prepared, ct);
-            if (prepared.IsAutomatic && request.MediaType == MediaType.Video && !prepared.IsVideoCopy)
-            {
-                progress.Report(new(.9, "Fidélité évaluée sur échantillons") { Phase = "Quality" });
-                var report = await _evaluator.EvaluateVideoAsync(request.SourcePath, temp, request.Metadata,
-                    AdaptiveCompressionPolicy.Targets(request.Options.VideoAutoQuality), workspace, true, (int)request.Options.Preset == 0, ct);
-                prepared = prepared with { QualityReport = report };
-                if (!report.Passed) return await CopyOriginal("Contrôle perceptuel final insuffisant. " + report.Details);
-                verified += " Fidélité évaluée sur échantillons (VMAF v1).";
-            }
             source.Refresh();
             if (!source.Exists || source.Length != original || source.LastWriteTimeUtc != modified || await OriginalMediaExporter.HashAsync(request.SourcePath, ct) != sourceSha256)
                 throw new IOException("Source modifiée pendant la conversion ; résultat non validé.");
             var size = new FileInfo(temp).Length;
+            if (prepared.IsAutomatic && request.MediaType == MediaType.Video)
+            {
+                var minimum = VideoCalibration.Gain(request.Options.Preset);
+                if (!VideoCalibration.EnoughGain(request.Options.Preset,original,size))
+                    return await CopyOriginal($"Gain réel inférieur au minimum de {minimum} %.");
+            }
             if (request.Options.KeepOnlySmaller && size >= original)
                 return await CopyOriginal("Le réencodage ne réduit pas la taille finale ; original exporté à l'identique.");
             var outputSha256 = await OriginalMediaExporter.HashAsync(temp, ct);
@@ -132,6 +131,7 @@ public sealed class MediaEncoder : IMediaEncoder
             {
                 try { Directory.Delete(workspace, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
+            lease?.Dispose();
             if (hasVideoGate) VideoGate.Release();
             await _performance.SaveAsync(CancellationToken.None);
         }

@@ -27,7 +27,7 @@ public static class CompressionProfileResolver
         Arguments = p.Arguments.Select(a => a == Input ? source : a == Output ? destination : a).ToArray()
     };
     public static CompressionPlan Create(EncodingRequest r, EncoderDescriptor e, double q, int width, int height,
-        bool lossless = false, bool reversible = false, bool copyVideo = false)
+        bool lossless = false, bool reversible = false, bool copyVideo = false, VideoCalibration? calibration = null, int windowFrames = 0)
     {
         if (!double.IsFinite(q) || q < e.Minimum || q > e.Maximum) throw new ArgumentOutOfRangeException(nameof(q), $"{e.Id} : {e.Minimum}–{e.Maximum} {e.QualityName}.");
         var p = new CompressionPlan(Extension(e.CodecId), e.Tool, [], lossless || e.CodecId == "png" || (e.CodecId == "jxl" && q == 0), reversible)
@@ -36,7 +36,7 @@ public static class CompressionProfileResolver
             NormalizesOrientation = r.MediaType == MediaType.Image && !reversible,
             IsVideoCopy = copyVideo
         };
-        return r.MediaType == MediaType.Image ? Image(r, e, p) : Video(r, e, p);
+        return r.MediaType == MediaType.Image ? Image(r, e, p) : Video(r, e, p, calibration, windowFrames);
     }
     public static string Extension(string codec) => codec switch { "jxl" => ".jxl", "avif" => ".avif", "heic" => ".heic", "png" => ".png", _ => ".mkv" };
     public static CompressionPlan CreateAutomaticPhoto(EncodingRequest request, EncoderDescriptor encoder, double value,
@@ -84,11 +84,11 @@ public static class CompressionProfileResolver
         return new AudioEncodingPlan(s.Index, i, copy ? s.Codec : "opus", copy ? null : rate, s.Channels, s.ChannelLayout, copy,
             copy ? "Piste déjà adaptée ou disposition/extension conservée." : "Opus VBR, canaux et disposition conservés.");
     }).ToArray();
-    private static CompressionPlan Video(EncodingRequest r, EncoderDescriptor e, CompressionPlan p)
+    private static CompressionPlan Video(EncodingRequest r, EncoderDescriptor e, CompressionPlan p, VideoCalibration? calibration, int windowFrames)
     {
         var streams = r.Metadata.Technical.Streams;
         var primaryIndex = streams.FirstOrDefault(s => s.CodecType == "video" && !s.AttachedPicture)?.Index ?? 0;
-        var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-n", "-noautorotate", "-i", Input };
+        var args = new List<string> { "-nostdin", "-hide_banner", "-v", "error", "-n", "-fflags", "+genpts", "-noautorotate", "-i", Input };
         if (streams.Count > 0) foreach (var stream in streams.OrderBy(s => s.Index)) args.AddRange(["-map", "0:" + stream.Index]);
         else args.AddRange(["-map", "0"]);
         args.AddRange(["-map_metadata", r.Options.KeepMetadata ? "0" : "-1", "-map_chapters", r.Options.KeepMetadata ? "0" : "-1", "-c", "copy"]);
@@ -109,7 +109,13 @@ public static class CompressionProfileResolver
         if (!p.IsVideoCopy)
         {
             args.AddRange(["-c" + spec, e.Id, "-pix_fmt" + spec, pixelFormat, "-fps_mode" + spec, "passthrough"]);
-            args.AddRange(VideoQualityArguments(e, p.NativeQuality, r.Options.Speed));
+            if (calibration == null) args.AddRange(VideoQualityArguments(e, p.NativeQuality, r.Options.Speed));
+            else
+            {
+                args.AddRange(CalibratedArguments(e, p.NativeQuality, calibration));
+                args.AddRange(["-g" + spec, Number(Math.Round(4 * VideoCalibration.Fps(r.Metadata)))]);
+                if (windowFrames > 0) args.AddRange(["-force_key_frames" + spec, $"expr:eq(mod(n,{windowFrames}),0)"]);
+            }
             var filters = new List<string>();
             if (p.Width != r.Metadata.Width || p.Height != r.Metadata.Height) filters.Add($"scale={p.Width}:{p.Height}:flags=lanczos");
             if (e.Id.Contains("vaapi", StringComparison.Ordinal)) filters.Add($"format={(r.Metadata.Technical.BitDepth > 8 ? "p010le" : "nv12")},hwupload");
@@ -117,18 +123,25 @@ public static class CompressionProfileResolver
             foreach (var (name, value) in new[] { ("color_primaries", r.Metadata.Technical.ColorPrimaries), ("color_trc", r.Metadata.Technical.ColorTransfer), ("colorspace", r.Metadata.Technical.ColorSpace), ("color_range", r.Metadata.Technical.ColorRange) })
                 if (!string.IsNullOrWhiteSpace(value) && value is not ("unknown" or "unspecified")) args.AddRange(["-" + name + spec, value]);
         }
-        var audio = AudioPlans(r.Metadata);
+        var audio = calibration == null ? AudioPlans(r.Metadata) : streams.Where(s => s.CodecType == "audio")
+            .Select((s,i) => new AudioEncodingPlan(s.Index,i,"opus",96000,s.Channels,s.ChannelLayout,false,"Opus VBR 96 kbit/s")).ToArray();
         foreach (var track in audio.Where(a => !a.Copy))
         {
             var a = ":a:" + track.OutputIndex;
-            args.AddRange(["-c" + a, "libopus", "-b" + a, track.TargetBitRate!.Value.ToString(), "-vbr" + a, "on", "-application" + a, "audio", "-compression_level" + a, "10", "-frame_duration" + a, "20", "-ar" + a, "48000", "-mapping_family" + a, track.Channels <= 2 ? "0" : "1"]);
+            args.AddRange(["-c" + a, "libopus", "-b" + a, track.TargetBitRate!.Value.ToString(), "-vbr" + a, "on", "-application" + a, "audio", "-compression_level" + a, calibration == null ? "10" : "8", "-frame_duration" + a, "20", "-ar" + a, "48000", "-mapping_family" + a, track.Channels <= 2 ? "0" : "1"]);
         }
-        if (e.Id.Contains("vaapi", StringComparison.Ordinal) && !p.IsVideoCopy) args.InsertRange(0, ["-init_hw_device", "vaapi=va:/dev/dri/renderD128", "-filter_hw_device", "va"]);
+        if (e.Id.Contains("vaapi", StringComparison.Ordinal) && !p.IsVideoCopy) args.InsertRange(0, ["-init_hw_device", "vaapi=va:" + (e.Device ?? "/dev/dri/renderD128"), "-filter_hw_device", "va"]);
         args.AddRange(["-progress", "pipe:1", "-nostats", "-f", "matroska", Output]);
         return p with { Arguments = args, AudioPlans = audio, PixelFormat = pixelFormat };
     }
     public static string SelectPixelFormat(EncoderDescriptor e, MediaMetadata media)
     {
+        if (e.Id.EndsWith("_vaapi", StringComparison.Ordinal))
+        {
+            if (media.Technical.BitDepth > 10 || media.Technical.ChromaSubsampling is "444" or "422")
+                throw new NotSupportedException("Format source incompatible VA-API.");
+            return "vaapi";
+        }
         var input = media.Technical.PixelFormat;
         if (e.PixelFormats.Contains(input)) return input;
         var depth = media.Technical.BitDepth;
@@ -139,15 +152,16 @@ public static class CompressionProfileResolver
             ?? candidates.FirstOrDefault(p => p == (depth > 8 ? "yuv420p10le" : "yuv420p"))
             ?? candidates.FirstOrDefault() ?? throw new NotSupportedException("Profondeur ou chroma source non conservable par " + e.Id);
     }
-    private static int PixelDepth(string format) => format.Contains("16") || format.Contains("p016") ? 16 : format.Contains("12") ? 12 : format.Contains("10") || format.Contains("p010") ? 10 : 8;
+    private static int PixelDepth(string format) => format is "nv12" or "nv21" ? 8 : format.Contains("16") || format.Contains("p016") ? 16 : format.Contains("12") ? 12 : format.Contains("10") || format.Contains("p010") ? 10 : 8;
     public static IReadOnlyList<string> VideoQualityArguments(EncoderDescriptor e, double quality, int speed = 10)
     {
         var q = Number(quality);
         var threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1)).ToString();
         if (e.Id.EndsWith("_nvenc", StringComparison.Ordinal)) return ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", q, "-b:v", "0", "-multipass", "disabled"];
         if (e.Id.EndsWith("_qsv", StringComparison.Ordinal)) return e.RateControl == "icq" ? ["-global_quality", q, "-b:v", "0"] : ["-q:v", q, "-b:v", "0"];
+        if (e.RateControl == "qvbr") return ["-quality","quality","-rc","qvbr","-qvbr_quality_level",q];
         if (e.Id.EndsWith("_amf", StringComparison.Ordinal)) return ["-rc", "cqp", "-qp_i", q, "-qp_p", q];
-        if (e.Id.EndsWith("_vaapi", StringComparison.Ordinal)) return ["-rc_mode", "CQP", e.CodecId == "av1" ? "-global_quality" : "-qp", q];
+        if (e.Id.EndsWith("_vaapi", StringComparison.Ordinal)) return ["-rc_mode", "CQP", e.CodecId is "av1" or "vp9" ? "-global_quality" : "-qp", q];
         if (e.Id.EndsWith("_videotoolbox", StringComparison.Ordinal)) return ["-allow_sw", "0", "-realtime", "0", "-q:v", q];
         return e.Id switch
         {
@@ -158,5 +172,42 @@ public static class CompressionProfileResolver
             _ => throw new NotSupportedException("Adaptateur vidéo non validé : " + e.Id)
         };
     }
+    public static double NativeSetting(EncoderDescriptor e, int q, MediaMetadata source)
+    {
+        if (e.Id.EndsWith("_mediacodec", StringComparison.Ordinal))
+        {
+            if (e.RateControl == "cq")
+                return Math.Round(e.NativeMax - q / 63d * (e.NativeMax - e.NativeMin));
+            // Bitrate-only devices: halve the starting bits/pixel every six Q units.
+            var pixels = source.Width * (double)source.Height * VideoCalibration.Fps(source);
+            var baseline = e.CodecId == "av1" ? 38 : e.CodecId == "hevc" ? 32 : 37;
+            return Math.Clamp(Math.Round(pixels * .08 * Math.Pow(2, (baseline - q) / 6d)), e.NativeMin, e.NativeMax);
+        }
+        if (e.Id is "av1_vaapi" or "vp9_vaapi") return Math.Round(q * 255d / 63);
+        return Math.Clamp(q, e.Minimum, e.Maximum);
+    }
+
+    private static IReadOnlyList<string> CalibratedArguments(EncoderDescriptor e, double quality, VideoCalibration grid)
+    {
+        var q = Number(quality);
+        if (e.Id.EndsWith("_mediacodec", StringComparison.Ordinal))
+            return ["-ndk_codec","1","-codec_name",e.Device!, "-bitrate_mode", e.RateControl,
+                e.RateControl == "cq" ? "-global_quality" : "-b:v",q];
+        if (e.Id.EndsWith("_nvenc", StringComparison.Ordinal))
+            return ["-preset",grid.Preset,"-tune","hq","-rc","vbr","-cq",q,"-b:v","0","-multipass","disabled",
+                "-rc-lookahead","0","-spatial-aq","0","-temporal-aq","0"];
+        if (e.Id.EndsWith("_qsv", StringComparison.Ordinal))
+            return ["-preset","medium","-global_quality",q,"-b:v","0"];
+        if (e.Id.EndsWith("_amf", StringComparison.Ordinal))
+            return ["-quality","quality","-rc","qvbr","-qvbr_quality_level",q];
+        return e.Id switch
+        {
+            "libx265" => ["-crf",q,"-preset",grid.Preset,"-x265-params","pools=8:log-level=error"],
+            "libvpx-vp9" => ["-crf",q,"-b:v","0","-deadline",grid.Preset,"-cpu-used","5","-threads:v","8",
+                "-row-mt","1","-tile-columns",Number(grid.Tiles),"-lag-in-frames","0"],
+            _ => VideoQualityArguments(e,quality)
+        };
+    }
+
     public static string Number(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 }

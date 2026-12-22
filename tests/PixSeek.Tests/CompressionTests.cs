@@ -125,6 +125,26 @@ public sealed class CompressionTests(TestEnvironment e) : IClassFixture<TestEnvi
     }
 
     [Fact]
+    public async Task AutomaticShortVideo_ReusesAnAdmissibleTrialWithBothAudioTracks()
+    {
+        var file = Path.Combine(e.Work, "original court.mkv");
+        await e.Runner.CheckedAsync(e.Tools.PathFor("ffmpeg"),
+            ["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24",
+             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "2",
+             "-map", "0:v", "-map", "1:a", "-map", "1:a", "-c:v", "ffv1", "-c:a", "pcm_s16le", file]);
+        var original = await File.ReadAllBytesAsync(file);
+        var result = await e.Encoder.EncodeAsync(new(file, file + ".mkv", MediaType.Video,
+            await e.Probe.ProbeAsync(file), new() { Preset = CompressionPreset.Quality }), new Progress<EncodingProgress>(), default);
+        Assert.True(result.Status == "Converti", result.Decision?.Reason ?? result.Error);
+        Assert.True(result.Decision?.Quality is { Passed: true, Sampled: false, Score: >= 86, Percentile10: not null });
+        Assert.True(result.OutputBytes <= result.OriginalBytes * .9);
+        var output = await e.Probe.ProbeAsync(result.DestinationPath!);
+        Assert.Equal(2, output.AudioStreams);
+        Assert.All(output.Technical.Streams.Where(s => s.CodecType == "audio"), stream => Assert.Equal("opus", stream.Codec));
+        Assert.Equal(original, await File.ReadAllBytesAsync(file));
+    }
+
+    [Fact]
     public async Task UnsupportedVideo_IsExportedAsOriginal()
     {
         var file = await e.ImageAsync();

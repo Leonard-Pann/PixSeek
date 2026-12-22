@@ -22,6 +22,9 @@ public sealed record EncoderDescriptor
     public string Id { get; init; } = "";
     public string CodecId { get; init; } = "";
     public string Tool { get; init; } = "ffmpeg";
+    public string? Device { get; init; }
+    public int NativeMin { get; init; }
+    public int NativeMax { get; init; }
     public string QualityName { get; init; } = "CRF";
     public double Minimum { get; init; }
     public double Maximum { get; init; } = 63;
@@ -94,6 +97,7 @@ public sealed record PerceptualQualityReport
     public bool Sampled { get; init; }
     public double Score { get; init; }
     public double MinimumWindowScore { get; init; }
+    public double? Percentile10 { get; init; }
     public double? Percentile5 { get; init; }
     public string Details { get; init; } = "";
     public IReadOnlyList<QualityWindowResult> Windows { get; init; } = [];

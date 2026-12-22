@@ -21,9 +21,9 @@ public partial class MobileViewModel
     {
         if (!PhotoCompressionSupported || IsCompressingPhotos) return;
         photoSelection = (ViewerOpen ? new[] { _visible[_viewerIndex].Media } : _visible.Where(r => _selection.Contains(r.Media.Id)).Select(r => r.Media))
-            .Where(m => m.MediaType == MediaType.Image).ToArray();
+            .ToArray();
         if (photoSelection.Count == 0) { Error = Text["SelectPhotos"]; return; }
-        CloseViewer(); PhotoExportStatus = photoSelection.Count + " " + Text["Photos"]; PhotoExportProgress = 0;
+        CloseViewer(); PhotoExportStatus = Text["CompressPhotos"] + " · " + photoSelection.Count; PhotoExportProgress = 0;
         Panel = "compression";
     }
     [RelayCommand] private async Task StartPhotoCompressionAsync()

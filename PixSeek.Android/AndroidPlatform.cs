@@ -29,10 +29,11 @@ using PixelFormat = Avalonia.Platform.PixelFormat;
 
 namespace PixSeek.Android;
 
-public sealed class AndroidPaths(Context context) : IPlatformPaths
+public sealed class AndroidPaths(Context context, bool video = false) : IPlatformPaths
 {
     public string Data { get; } = context.FilesDir!.AbsolutePath;
-    public string Cache { get; } = context.CacheDir!.AbsolutePath;
+    // Android evicts cache files even while FFmpeg holds them open under storage pressure.
+    public string Cache { get; } = (video ? context.NoBackupFilesDir : context.CacheDir)!.AbsolutePath;
     public string Models => Path.Combine(Data, "models");
     public string Logs => Path.Combine(Data, "logs");
     public string Native { get; } = context.ApplicationInfo!.NativeLibraryDir!;
@@ -60,6 +61,9 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
         var assets = _activity.Assets!;
         await Task.Run(async () =>
         {
+            var videoRoot = new AndroidPaths(_activity, video: true).Cache;
+            PixSeek.Media.VideoWorkspace.Recover(videoRoot);
+            RecoverVideoSnapshots(videoRoot);
             var manifestPath = Path.Combine(Paths.Cache, "asset-index.json");
             AndroidAssetCopy.Copy(assets, "asset-index.json", manifestPath);
             using var manifest = File.OpenRead(manifestPath);

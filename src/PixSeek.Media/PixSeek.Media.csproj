@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../../native/video/models/*.json" LogicalName="Vmaf.%(Filename)%(Extension)" />
     <ProjectReference Include="../PixSeek.Core/PixSeek.Core.csproj" />
     <ProjectReference Include="../PixSeek.Infrastructure/PixSeek.Infrastructure.csproj" />
     <PackageReference Include="Microsoft.Extensions.Logging" />

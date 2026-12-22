@@ -25,6 +25,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../src/PixSeek.Mobile/PixSeek.Mobile.csproj" />
+    <ProjectReference Include="../src/PixSeek.Media/PixSeek.Media.csproj" />
+    <AndroidNativeLibrary Include="../runtimes/android-video/arm64-v8a/libpixseek*.so" Abi="arm64-v8a" />
+    <AndroidNativeLibrary Include="../runtimes/android-video/armeabi-v7a/libpixseek*.so" Abi="armeabi-v7a" />
+    <AndroidNativeLibrary Include="../runtimes/android-video/x86_64/libpixseek*.so" Abi="x86_64" />
+    <AndroidNativeLibrary Include="../runtimes/android-video/x86/libpixseek*.so" Abi="x86" />
     <PackageReference Include="Avalonia.Android" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" />
     <AndroidNativeLibrary Include="../runtimes/android/arm64-v8a/libvec0.so" Abi="arm64-v8a" />
@@ -35,7 +40,8 @@
     <AndroidNativeLibrary Include="../runtimes/android/armeabi-v7a/libpixseekphoto.so" Abi="armeabi-v7a" />
     <AndroidNativeLibrary Include="../runtimes/android/x86_64/libpixseekphoto.so" Abi="x86_64" />
     <AndroidNativeLibrary Include="../runtimes/android/x86/libpixseekphoto.so" Abi="x86" />
-    <AndroidAsset Include="../artifacts/android/assets/**/*" Link="%(RecursiveDir)%(Filename)%(Extension)" Condition="'$(PhotoCompressionSmoke)' != 'true'" />
+    <AndroidAsset Include="../artifacts/android/assets/**/*" Link="%(RecursiveDir)%(Filename)%(Extension)" Condition="'$(PhotoCompressionSmoke)' != 'true' And '$(VideoCompressionSmoke)' != 'true'" />
+    <AndroidAsset Include="../licenses/VMAF.txt;../licenses/dav1d.txt;../licenses/libvpx*.txt;../licenses/Opus.txt;../licenses/LGPL-2.1.txt" Link="video-licenses/%(Filename)%(Extension)" />
     <AndroidResource Include="../PixSeek/Assets/PixSeek.png" Link="Resources/drawable/pixseek.png" />
   </ItemGroup>
   <PropertyGroup Condition="'$(PhotoCompressionSmoke)' == 'true' And '$(Configuration)' == 'Debug'">
@@ -44,4 +50,8 @@
   <ItemGroup Condition="'$(PhotoCompressionSmoke)' == 'true' And '$(Configuration)' == 'Debug'">
     <AndroidAsset Include="../artifacts/photo-native/fixtures/*" Link="photo-smoke/%(Filename)%(Extension)" />
   </ItemGroup>
+  <PropertyGroup Condition="'$(VideoCompressionSmoke)' == 'true' And '$(Configuration)' == 'Debug'">
+    <DefineConstants>$(DefineConstants);VIDEO_COMPRESSION_SMOKE</DefineConstants>
+    <ApplicationId>app.pixseek.videotest</ApplicationId>
+  </PropertyGroup>
 </Project>

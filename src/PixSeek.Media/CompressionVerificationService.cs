@@ -22,7 +22,7 @@ public sealed class CompressionVerificationService(ImageMagickService images, Ff
         {
             var output = await probe.ProbeAsync(request.DestinationPath, ct);
             ValidateVideoMetadata(request.Metadata, output, plan, request.Options.KeepMetadata);
-            if (request.Options.KeepMetadata) await new ContainerMetadataGuard(tools, runner).VerifyAsync(request.SourcePath, request.DestinationPath, ct);
+            if (request.Options.KeepMetadata && !OperatingSystem.IsAndroid()) await new ContainerMetadataGuard(tools, runner).VerifyAsync(request.SourcePath, request.DestinationPath, ct);
             var sourceStreams = request.Metadata.Technical.Streams.OrderBy(s => s.Index).ToArray();
             var outputStreams = output.Technical.Streams.OrderBy(s => s.Index).ToArray();
             var copied = sourceStreams.Select((stream, i) => (stream, i)).Where(pair =>

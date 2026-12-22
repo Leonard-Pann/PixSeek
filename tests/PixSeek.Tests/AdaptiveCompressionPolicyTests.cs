@@ -1,4 +1,3 @@
-using System.Text.Json;
 using PixSeek.Core;
 using PixSeek.Media;
 using Xunit;
@@ -8,97 +7,100 @@ namespace PixSeek.Tests;
 public sealed class AdaptiveCompressionPolicyTests
 {
     [Theory]
-    [InlineData(CompressionPreset.PerceptualLossless, 90, 98, 95)]
-    [InlineData(CompressionPreset.Quality, 65, 95, 90)]
-    [InlineData(CompressionPreset.BestCompression, 35, 90, 82)]
-    public void Presets_SelectPhotoModeAndVideoTargets(CompressionPreset preset, double quality, double videoMean, double videoP5)
+    [InlineData(CompressionPreset.PerceptualLossless, 90, 91, 5)]
+    [InlineData(CompressionPreset.Quality, 65, 86, 10)]
+    [InlineData(CompressionPreset.BestCompression, 35, 82, 15)]
+    public void Presets_SelectPhotoModeAndVideoTargets(CompressionPreset preset, double quality, int target, int gain)
     {
         Assert.Equal(quality, AdaptiveCompressionPolicy.PresetQuality(preset));
         Assert.Equal(preset, PhotoCompressionPolicy.ModeForQuality(quality));
-        Assert.Equal(new QualityTargets(videoMean, videoP5), AdaptiveCompressionPolicy.Targets(quality));
+        var grid = VideoCalibration.For(new() { Id = "av1_nvenc", CodecId = "av1" }, preset, 30);
+        Assert.Equal(target,grid.Target);
+        Assert.True(VideoCalibration.EnoughGain(preset,100,100-gain));
+        Assert.False(VideoCalibration.EnoughGain(preset,100,101-gain));
     }
 
-    [Theory]
-    [InlineData(-100, 75, 60)]
-    [InlineData(0, 75, 60)]
-    [InlineData(50, 92.5, 86)]
-    [InlineData(77.5, 96.5, 92.5)]
-    [InlineData(95, 98.5, 96)]
-    [InlineData(100, 99, 97)]
-    [InlineData(150, 99, 97)]
-    public void AutoSlider_InterpolatesVideoTargets_AndClampsEndpoints(double quality, double videoMean, double videoP5) =>
-        Assert.Equal(new QualityTargets(videoMean, videoP5), AdaptiveCompressionPolicy.Targets(quality));
+    [Fact]
+    public void MediaCodec_QualityAndBitrateDecreaseWithQWithinComponentLimits()
+    {
+        var source = new MediaMetadata(1920,1080,30000,"h264") { Technical = new() { AverageFrameRate = "30/1" } };
+        var cq = new EncoderDescriptor { Id = "av1_mediacodec", CodecId = "av1", RateControl = "cq", NativeMin = 1, NativeMax = 100 };
+        var vbr = cq with { RateControl = "vbr", NativeMin = 100000, NativeMax = 10000000 };
+        Assert.Equal(100,CompressionProfileResolver.NativeSetting(cq,0,source));
+        Assert.Equal(1,CompressionProfileResolver.NativeSetting(cq,63,source));
+        Assert.Equal(4976640,CompressionProfileResolver.NativeSetting(vbr,38,source));
+        Assert.Equal(2488320,CompressionProfileResolver.NativeSetting(vbr,44,source));
+        Assert.Equal(10000000,CompressionProfileResolver.NativeSetting(vbr,4,source));
+    }
 
     [Fact]
-    public void IncreasingAutoQuality_NeverRelaxesAnyFidelityThreshold()
+    public void Recovery_IgnoresActiveJobsAndUnknownFiles()
     {
-        var previous = AdaptiveCompressionPolicy.Targets(0);
-        for (var quality = 1; quality <= 100; quality++)
+        var root = Directory.CreateTempSubdirectory("video-recovery-");
+        try
         {
-            var current = AdaptiveCompressionPolicy.Targets(quality);
-            Assert.True(current.VideoMean >= previous.VideoMean);
-            Assert.True(current.VideoPercentile5 >= previous.VideoPercentile5);
-            previous = current;
+            var name = ".pixseek-compression-" + Guid.NewGuid().ToString("N");
+            var workspace = root.CreateSubdirectory(name);
+            var marker = Path.Combine(root.CreateSubdirectory("video-work").FullName, name);
+            File.WriteAllText(marker, workspace.FullName);
+            var trial = Path.Combine(workspace.FullName, $"trial-{Guid.NewGuid():N}.mkv");
+            var other = Path.Combine(workspace.FullName, "private.mkv");
+            File.WriteAllText(trial,"trial");
+            File.WriteAllText(other,"user");
+            using (File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.None))
+                VideoWorkspace.Recover(root.FullName);
+            Assert.True(File.Exists(trial));
+            VideoWorkspace.Recover(root.FullName);
+            Assert.False(File.Exists(trial));
+            Assert.Equal("user",File.ReadAllText(other));
+            File.Delete(other);
+            VideoWorkspace.Recover(root.FullName);
+            Assert.False(Directory.Exists(workspace.FullName));
+            Assert.False(File.Exists(marker));
         }
-    }
-
-    [Theory]
-    [InlineData(0)]
-    [InlineData(-1)]
-    public void Sampling_RejectsUnknownOrNonPositiveDurations(double seconds) =>
-        Assert.Empty(AdaptiveCompressionPolicy.SampleWindows(seconds, final: true, perceptual: true));
-
-    [Theory]
-    [InlineData(.04)]
-    [InlineData(1)]
-    [InlineData(6)]
-    public void ShortVideos_AreMeasuredOnceAcrossTheirWholeDuration(double seconds)
-    {
-        foreach (var final in new[] { false, true })
-            foreach (var perceptual in new[] { false, true })
-                Assert.Equal(new SampleWindow(0, seconds), Assert.Single(AdaptiveCompressionPolicy.SampleWindows(seconds, final, perceptual)));
+        finally { root.Delete(true); }
     }
 
     [Fact]
-    public void DenseFinalSamples_MergeOverlappingWindows_AndStayInsideSource()
+    public void PixelBudgetAndSampling()
     {
-        Assert.Equal(new SampleWindow(0, 8), Assert.Single(AdaptiveCompressionPolicy.SampleWindows(8, final: true, perceptual: true)));
-        foreach (var duration in new[] { 6.01, 7, 10, 30, 120 })
-        {
-            foreach (var final in new[] { false, true })
-                foreach (var perceptual in new[] { false, true })
-                {
-                    var windows = AdaptiveCompressionPolicy.SampleWindows(duration, final, perceptual);
-                    Assert.NotEmpty(windows);
-                    foreach (var window in windows)
-                    {
-                        Assert.True(window.DurationSeconds > 0);
-                        Assert.InRange(window.StartSeconds, 0, duration);
-                        Assert.True(window.StartSeconds + window.DurationSeconds <= duration + .00001);
-                    }
-                    for (var i = 1; i < windows.Count; i++)
-                        Assert.True(windows[i].StartSeconds > windows[i - 1].StartSeconds + windows[i - 1].DurationSeconds);
-                }
-        }
-        Assert.Equal(3, AdaptiveCompressionPolicy.SampleWindows(120).Count);
-        Assert.Equal(12, AdaptiveCompressionPolicy.SampleWindows(120, final: true, perceptual: true).Count);
+        var av1 = new EncoderDescriptor { Id = "av1_nvenc", CodecId = "av1" };
+        var grid = VideoCalibration.For(av1,CompressionPreset.Quality,40);
+        var media = new MediaMetadata(1920,1080,40000,"h264") { Technical = new() { AverageFrameRate = "30/1" } };
+        Assert.Equal(25,grid.Budget(media));
+        Assert.Equal(85,grid.Budget(media with { Width=3840, Height=2160 }));
+        Assert.Equal((6,1d,38,5,4,"p5"),(grid.Count,grid.Length,grid.Initial,grid.Step,grid.Limit,grid.Preset));
+        Assert.Equal(1,VideoCalibration.For(av1,CompressionPreset.Quality,3).Count);
+        Assert.Contains("_hfr_1d5h_2160",PerceptualQualityEvaluator.Model(media with {Width=3840,Height=2160,Technical=new(){ FrameRate="60000/1001" }}));
+        Assert.Equal(520000,VideoCalibration.EstimateBytes(4000,4,40,1));
     }
 
     [Fact]
-    public void DownscaleGrid_RespectsPortraitAndLandscape_AndNeverUpscales()
+    public void FixedStepStopsOnBracketBudgetMarginAndNegligibleGain()
     {
-        Assert.Equal(new[] { (2560, 1440), (1920, 1080) }, AdaptiveCompressionPolicy.SmallerVideoSizes(3840, 2160));
-        Assert.Equal(new[] { (1440, 2560), (1080, 1920) }, AdaptiveCompressionPolicy.SmallerVideoSizes(2160, 3840));
-        Assert.Equal(new[] { (1280, 720) }, AdaptiveCompressionPolicy.SmallerVideoSizes(1920, 1080));
-        Assert.Empty(AdaptiveCompressionPolicy.SmallerVideoSizes(1280, 720));
-        foreach (var (width, height) in new[] { (4033, 3025), (3025, 4033), (3000, 2000) })
-            foreach (var size in AdaptiveCompressionPolicy.SmallerVideoSizes(width, height))
-            {
-                Assert.True(size.Width < width && size.Height < height);
-                Assert.Equal(0, size.Width % 2);
-                Assert.Equal(0, size.Height % 2);
-                Assert.InRange(Math.Abs(size.Width - size.Height * width / (double)height), 0, 2);
-            }
+        var grid = VideoCalibration.For(new(){Id="av1_nvenc",CodecId="av1"},CompressionPreset.Quality,40);
+        var search = new VideoSearch(grid);
+        Assert.True(search.Advance(100,84,1,0,1,10));
+        Assert.Equal(33,search.Q);
+        Assert.False(search.Advance(110,90,2,0,1,10));
+        Assert.Equal(33,search.Best!.Q);
+        search = new(grid);
+        Assert.False(search.Advance(110,85.999,1,0,9,10));
+        Assert.Null(search.Best);
+        Assert.False(new VideoSearch(grid).Advance(100,86.5,1,0,1,10));
+        search = new(grid);
+        Assert.True(search.Advance(1000,90,1,0,1,10));
+        Assert.False(search.Advance(991,88,2,0,1,10));
+        Assert.Equal(43,search.Best!.Q);
+    }
+
+    [Fact]
+    public void HardwareWinsBeforeSoftwareEvenForVp9()
+    {
+        EncoderDescriptor Make(string id,string codec,bool hardware=true) => new(){Id=id,CodecId=codec,Hardware=hardware,Available=true};
+        var ordered=VideoCalibration.Candidates([Make("libvpx-vp9","vp9",false),Make("vp9_qsv","vp9"),Make("hevc_amf","hevc"),
+            Make("libx265","hevc",false),Make("av1_nvenc","av1"),Make("av1_qsv","av1") with { Available=false }]);
+        Assert.Equal(new[]{"av1_nvenc","hevc_amf","vp9_qsv","libx265","libvpx-vp9"},ordered.Select(e=>e.Id));
     }
 
     [Theory]
@@ -177,6 +179,7 @@ public sealed class AdaptiveCompressionPolicyTests
         Assert.Equal("yuv444p10le", CompressionProfileResolver.SelectPixelFormat(exact, source));
         Assert.Throws<NotSupportedException>(() => CompressionProfileResolver.SelectPixelFormat(exact with { PixelFormats = ["yuv420p10le"] }, source));
         var tenBit420 = source with { Technical = source.Technical with { PixelFormat = "yuv420p10le", ChromaSubsampling = "420" } };
+        Assert.Throws<NotSupportedException>(() => CompressionProfileResolver.SelectPixelFormat(exact with { PixelFormats = ["nv12"] }, tenBit420));
         Assert.Equal("p010le", CompressionProfileResolver.SelectPixelFormat(exact with { PixelFormats = ["nv12", "p010le"] }, tenBit420));
     }
 
@@ -192,35 +195,13 @@ public sealed class AdaptiveCompressionPolicyTests
     }
 
     [Fact]
-    public void VmafParsing_UsesPerFrameValues_AndNearestRankLowerTail()
+    public void GlobalVmafWeightsFramesAndUsesNearestRankP10()
     {
-        var frames = Enumerable.Range(1, 100).Reverse().Select(score => new { metrics = new { vmaf = (double)score } });
-        var json = JsonSerializer.Serialize(new { frames, pooled_metrics = new { vmaf = new { mean = 999d } } });
-        var report = PerceptualQualityEvaluator.ParseVmaf(json);
-        Assert.Equal(100, report.Count);
-        Assert.Equal(50.5, report.Mean);
-        Assert.Equal(5, report.Percentile5);
-        var shortReport = PerceptualQualityEvaluator.ParseVmaf("""
-            {"frames":[{"metrics":{"vmaf_v1.0.16":100}},{"metrics":{"vmaf_v1.0.16":10}},{"metrics":{"vmaf_v1.0.16":90}},{"metrics":{"vmaf_v1.0.16":80}}]}
-            """);
-        Assert.Equal(70, shortReport.Mean);
-        Assert.Equal(10, shortReport.Percentile5);
-        Assert.Throws<InvalidDataException>(() => PerceptualQualityEvaluator.ParseVmaf("{\"frames\":[]}"));
-    }
-
-    [Fact]
-    public void CombinedVideoMeasurements_CannotHideOneFailedWindowBehindTheMean()
-    {
-        var good = new PerceptualQualityReport { Passed = true, Score = 100, Percentile5 = 100, Windows = [new(0, 2, 100, 100)] };
-        var bad = new PerceptualQualityReport { Passed = false, Score = 70, Percentile5 = 30, Windows = [new(20, 2, 70, 30)] };
-        var report = PerceptualQualityEvaluator.Combine([good, bad]);
-        Assert.False(report.Passed);
-        Assert.Equal(85, report.Score);
-        Assert.Equal(70, report.MinimumWindowScore);
-        Assert.Equal(30, report.Percentile5);
-        Assert.Equal(2, report.Windows.Count);
-        Assert.True(report.Sampled);
-        Assert.False(PerceptualQualityEvaluator.Combine([]).Passed);
+        var frames=Enumerable.Repeat(100d,19).Append(80d);
+        Assert.Equal((99d,100d,99.25d),VideoCalibration.Measure(frames));
+        Assert.Equal((98d,80d,93.5d),VideoCalibration.Measure(Enumerable.Repeat(100d,9).Append(80d)));
+        Assert.Throws<InvalidDataException>(()=>VideoCalibration.Measure([]));
+        Assert.Throws<InvalidDataException>(()=>VideoCalibration.Measure([double.NaN]));
     }
 
     private static CompressionCandidate Candidate(string id, long bytes, double seconds, bool passed = true, bool skipped = false) => new(new()

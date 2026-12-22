@@ -12,13 +12,13 @@ namespace PixSeek.Media;
 /// <summary>Build/runtime support is only a hint: availability requires a real encode/decode.</summary>
 public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner runner)
 {
-    private const int Schema = 5;
+    private const int Schema = 6;
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
     private readonly StringBuilder details = new();
 
     public async Task<ToolCapabilities> DetectAsync(CancellationToken ct = default)
     {
-        var fingerprint = CacheKey();
+        var fingerprint = CacheKey(await DeviceFingerprint(ct));
         Directory.CreateDirectory(tools.CacheDirectory);
         var cache = Path.Combine(tools.CacheDirectory, $"encoder-capabilities-v{Schema}.json");
         try
@@ -35,7 +35,7 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
         var ff = await Describe("ffmpeg", ["-version"], ct);
         var im = await Describe("magick", ["-version"], ct);
         var list = await Describe("ffmpeg", ["-hide_banner", "-encoders"], ct);
-        await DeviceFingerprint(ct);
+
         var work = Path.Combine(tools.CacheDirectory, "capability-probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(work);
         try
@@ -50,7 +50,19 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
                 var help = await Describe("ffmpeg", ["-hide_banner", "-h", "encoder=" + descriptor.Id], ct);
                 var formats = Regex.Match(help, @"Supported pixel formats:\s*([^\r\n]+)");
                 var row = descriptor with { PixelFormats = formats.Success ? formats.Groups[1].Value.Split(' ', StringSplitOptions.RemoveEmptyEntries) : descriptor.PixelFormats, Version = FirstLine(ff) };
-                var reason = await ProbeVideo(row, work, ct);
+                string? reason;
+                if (row.Id.EndsWith("_vaapi", StringComparison.Ordinal))
+                {
+                    reason = "No accessible VA-API node.";
+                    if (Directory.Exists("/dev/dri"))
+                        foreach (var device in Directory.EnumerateFiles("/dev/dri","renderD*").Order())
+                        {
+                            row = row with { Device = device };
+                            reason = await ProbeVideo(row,work,ct);
+                            if (reason == null) break;
+                        }
+                }
+                else reason = await ProbeVideo(row, work, ct);
                 rows.Add(row with { Available = reason == null, UnavailableReason = reason });
             }
 
@@ -64,13 +76,11 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
             var heic = await ProbeImage("heif-enc", "heif-dec", png, Path.Combine(work, "probe.heic"), ["-q", "75", "-o", Path.Combine(work, "probe.heic"), png], [Path.Combine(work, "probe.heic"), Path.Combine(work, "heic-decoded.png")], ct);
             rows.Add(new() { Id = "heif-enc", CodecId = CompressionCodecs.Heic, Tool = "heif-enc", QualityName = "Quality", Minimum = 0, Maximum = 100, LowerIsBetter = false, DefaultQuality = 75, RateControl = "quality", Available = heic == null, UnavailableReason = heic, Version = FirstLine(await Describe("heif-enc", ["--version"], ct)), PixelFormats = ["rgb", "rgba", "rgb16", "rgba16"] });
             var ssim = pngReason == null && await ProbeMetric("ssimulacra2", [png, png], 99, 101, ct);
-            var model1080 = tools.ModelPath("vmaf_v1.0.16_3d0h.json");
-            var model4k = tools.ModelPath("vmaf_v1.0.16_1d5h_2160.json");
-            var vmaf = model1080 != null && model4k != null && await ProbeVmaf(work, model1080, model4k, ct);
-            var result = new ToolCapabilities(FirstLine(ff), FirstLine(im), rows.FirstOrDefault(x => x.Available && x.CodecId == CompressionCodecs.Av1)?.Id, jxl == null, avif == null, tools.NativeDirectory, details.ToString())
+            var vmaf = await ProbeVmaf(work,ct);
+            var result = new ToolCapabilities(FirstLine(ff), FirstLine(im), rows.Where(x => x.Available && x.CodecId == CompressionCodecs.Av1).OrderByDescending(x => x.Hardware).FirstOrDefault()?.Id, jxl == null, avif == null, tools.NativeDirectory, details.ToString())
             {
                 Encoders = rows, Heic = heic == null, ImageMetrics = ssim, VideoMetrics = vmaf,
-                Vmaf1080Model = model1080, Vmaf4kModel = model4k, Fingerprint = fingerprint
+                Fingerprint = fingerprint
             };
             try
             {
@@ -94,7 +104,7 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
             var args = new List<string> { "-hide_banner", "-loglevel", "verbose", "-nostdin", "-y" };
             if (row.Id.EndsWith("_vaapi", StringComparison.Ordinal))
             {
-                var node = OperatingSystem.IsLinux() && Directory.Exists("/dev/dri") ? Directory.EnumerateFiles("/dev/dri", "renderD*").Order().FirstOrDefault() : null;
+                var node = row.Device;
                 if (node == null) return "No accessible VAAPI render node.";
                 args.AddRange(["-init_hw_device", "vaapi=va:" + node, "-filter_hw_device", "va"]);
             }
@@ -131,8 +141,9 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
         var q = value.ToString("0.###", CultureInfo.InvariantCulture);
         if (row.Id.EndsWith("_nvenc", StringComparison.Ordinal)) return ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", q, "-b:v", "0"];
         if (row.Id.EndsWith("_qsv", StringComparison.Ordinal)) return ["-global_quality", q, "-b:v", "0", "-preset", "medium"];
+        if (row.RateControl == "qvbr") return ["-quality","quality","-rc","qvbr","-qvbr_quality_level",q];
         if (row.Id.EndsWith("_amf", StringComparison.Ordinal)) return ["-rc", "cqp", "-qp_i", q, "-qp_p", q, "-quality", "quality"];
-        if (row.Id.EndsWith("_vaapi", StringComparison.Ordinal)) return ["-rc_mode", "CQP", row.CodecId == CompressionCodecs.Av1 ? "-global_quality" : "-qp", q];
+        if (row.Id.EndsWith("_vaapi", StringComparison.Ordinal)) return ["-rc_mode", "CQP", row.CodecId is "av1" or "vp9" ? "-global_quality" : "-qp", q];
         if (row.Id.EndsWith("_videotoolbox", StringComparison.Ordinal)) return ["-allow_sw", "0", "-realtime", "0", "-q:v", q];
         return row.Id switch
         {
@@ -165,31 +176,26 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
         return valid;
     }
 
-    private async Task<bool> ProbeVmaf(string work, string model1080, string model4k, CancellationToken ct)
+    private async Task<bool> ProbeVmaf(string work, CancellationToken ct)
     {
         var reference = Path.Combine(work, "metric-reference.y4m");
-        var make = await Run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24", "-frames:v", "3", "-pix_fmt", "yuv420p10le", "-strict", "-1", reference], ct);
+        var make = await Run("ffmpeg", ["-v","error","-f","lavfi","-i","testsrc2=size=480x270:rate=24","-frames:v","3",reference],ct);
         if (make.ExitCode != 0) return false;
-        // The 4K model load is tested here; this small fixture is a capability check,
-        // not a quality evaluation or calibration at its viewing resolution.
-        foreach (var model in new[] { model1080, model4k })
+        try
         {
-            var log = Path.Combine(work, Path.GetFileName(model));
-            // Official 3.2.1 embeds these exact models. Its CLI splits model options
-            // at every colon, including a Windows drive letter (escaping is not supported).
-            var run = await Run("vmaf", ["-r", reference, "-d", reference, "-m", "version=" + Path.GetFileNameWithoutExtension(model) + ":name=pixseek", "--threads", "2", "--output", log, "--json"], ct, TimeSpan.FromSeconds(25));
-            if (run.ExitCode != 0 || !File.Exists(log)) { details.AppendLine("VMAF v1 unavailable: " + Failure(run)); return false; }
-            try
+            var metric = new PerceptualQualityEvaluator(tools,runner);
+            foreach (var model in NativeTools.VmafModels)
             {
-                using var parsed = JsonDocument.Parse(await File.ReadAllTextAsync(log, ct));
-                if (!parsed.RootElement.TryGetProperty("frames", out var frames) || frames.GetArrayLength() != 3) return false;
-                foreach (var frame in frames.EnumerateArray())
-                    if (!frame.GetProperty("metrics").TryGetProperty("pixseek", out var score) || !double.IsFinite(score.GetDouble()) || score.GetDouble() < 99) return false;
+                var scores = await metric.ScoresAsync(reference,reference,work,model,480,270,3,ct);
+                if (scores.Any(s => s < 99)) return false;
             }
-            catch (JsonException) { return false; }
+            return true;
         }
-        details.AppendLine("Standalone VMAF: both pinned v1 models executed successfully.");
-        return true;
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            details.AppendLine("VMAF: " + e.Message);
+            return false;
+        }
     }
 
     private async Task<ProcessResult> Run(string name, IEnumerable<string> args, CancellationToken ct, TimeSpan? timeout = null)
@@ -216,17 +222,12 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
     }
 
     // Cache invalidation uses file metadata only. Never read/hash executable contents.
-    private string CacheKey()
+    private string CacheKey(string devices)
     {
-        var value = new StringBuilder($"schema={Schema}|{RuntimeInformation.OSDescription}|{RuntimeInformation.ProcessArchitecture}|cpu={Environment.ProcessorCount}");
+        var value = new StringBuilder($"schema={Schema}|{devices}|{RuntimeInformation.OSDescription}|{RuntimeInformation.ProcessArchitecture}|cpu={Environment.ProcessorCount}");
         foreach (var name in NativeTools.EncoderTools)
         {
             AppendFileMetadata(value, tools.PathFor(name));
-        }
-        foreach (var name in NativeTools.VmafModels)
-        {
-            var model = tools.ModelPath(name);
-            if (model != null) AppendFileMetadata(value, model);
         }
         var manifest = Path.Combine(tools.NativeDirectory, "compression-dependencies.json");
         AppendFileMetadata(value, manifest);
@@ -283,11 +284,13 @@ public sealed class EncoderCapabilityService(NativeTools tools, ProcessRunner ru
         yield return Make("libx265", "hevc", "CRF", 51, 22);
         yield return Make("libx264", "h264", "CRF", 51, 20);
         yield return Make("libvpx-vp9", "vp9", "CRF", 63, 28);
+        yield return Make("vp9_qsv", "vp9", "ICQ", 51, 30, true, "icq");
+        yield return Make("vp9_vaapi", "vp9", "QIndex", 255, 120, true, "cqp");
         foreach (var (codec, initial) in new[] { ("av1", 27d), ("hevc", 23d), ("h264", 21d) })
         {
             yield return Make(codec + "_nvenc", codec, "CQ", codec == "av1" ? 63 : 51, initial, true, "cq");
             yield return Make(codec + "_qsv", codec, "ICQ", 51, 23, true, "icq");
-            yield return Make(codec + "_amf", codec, codec == "av1" ? "QIndex" : "QP", codec == "av1" ? 255 : 51, codec == "av1" ? 112 : 24, true, "cqp");
+            yield return Make(codec + "_amf", codec, codec == "h264" ? "QP" : "QVBR", 51, 24, true, codec == "h264" ? "cqp" : "qvbr");
             yield return Make(codec + "_vaapi", codec, codec == "av1" ? "QIndex" : "QP", codec == "av1" ? 255 : 51, codec == "av1" ? 112 : 24, true, "cqp");
             if (codec != "av1") yield return Make(codec + "_videotoolbox", codec, "Quality", 100, 65, true, "quality", false);
         }

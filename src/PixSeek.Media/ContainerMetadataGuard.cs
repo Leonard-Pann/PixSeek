@@ -45,6 +45,10 @@ public sealed class ContainerMetadataGuard(NativeTools tools, ProcessRunner runn
     private static bool Required(string key, string value)
     {
         var group = key.Split(':')[0]; var name = key[(key.IndexOf(':') + 1)..];
+        // MPEG stream headers describe the old bitstream, not user tags. Keep non-default rights flags.
+        if (group == "MPEG" && (name is "AspectRatio" or "FrameRate" or "VideoBitrate" or "MPEGAudioVersion"
+            or "AudioLayer" or "AudioBitrate" or "SampleRate" or "ChannelMode" or "ModeExtension" or "Emphasis" or "OriginalMedia" ||
+            name == "CopyrightFlag" && value == "0")) return false;
         if (group is "QuickTime" || group.StartsWith("Track", StringComparison.Ordinal) || group is "Matroska" or "Info" || group.StartsWith("Chapter", StringComparison.Ordinal))
         {
             if (Technical.Contains(name)) return false;

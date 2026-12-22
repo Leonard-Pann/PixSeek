@@ -97,7 +97,9 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
     public double VideoQualityStep => VideoCodec == "auto" ? 1 : SelectedVideoEncoder?.Step ?? 1;
     public string ImageQualityLabel => ImageCodec == "auto" ? TranslationService.Text(AutomaticPhotoModeIndex switch
         { 0 => "PerceptualLossless", 2 => "BestCompression", _ => "Quality" }) : QualityLabel(ImageCodec, SelectedImageEncoder, ImageQuality);
-    public string VideoQualityLabel => QualityLabel(VideoCodec, SelectedVideoEncoder, VideoQuality);
+    public string VideoQualityLabel => VideoCodec == "auto"
+        ? TranslationService.Text(PresetIndex switch { 0 => "PerceptualLossless", 2 => "BestCompression", _ => "Quality" })
+        : QualityLabel(VideoCodec, SelectedVideoEncoder, VideoQuality);
     public string ImageQualityLeft => QualityDirection(ImageCodec, SelectedImageEncoder, true);
     public string ImageQualityRight => QualityDirection(ImageCodec, SelectedImageEncoder, false);
     public string VideoQualityLeft => QualityDirection(VideoCodec, SelectedVideoEncoder, true);
@@ -338,6 +340,7 @@ public partial class OptimizerViewModel(MediaCompressionService compression, Set
     partial void OnValidationErrorChanged(string value) => OnPropertyChanged(nameof(HasValidationError));
     partial void OnPresetIndexChanged(int value)
     {
+        OnPropertyChanged(nameof(VideoQualityLabel));
         if (_loading) return;
         _imageAutoQuality = _videoAutoQuality = AdaptiveCompressionPolicy.PresetQuality((CompressionPreset)value);
         if (ImageCodec == "auto") ImageQuality = _imageAutoQuality;

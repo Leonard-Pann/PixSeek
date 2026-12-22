@@ -9,6 +9,7 @@ if (!$SkipBootstrap) {
     dotnet build "$repo/tools/PixSeek.Packaging/PixSeek.Packaging.csproj" -c Release -v quiet
     if ($LASTEXITCODE) { throw 'Compilation de l''outil de publication échouée.' }
 }
+if ($Rid -eq 'linux-x64') { & "$PSScriptRoot/prepare-video-native.ps1" -Target linux-x64 }
 foreach($name in @('ffmpeg','ffprobe','magick','cjxl','djxl','native-dependencies.json')) {
  if(!(Test-Path -LiteralPath (Join-Path $native $name))){throw "Dépendance native absente : $name"}
 }

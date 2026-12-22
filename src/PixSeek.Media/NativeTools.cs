@@ -10,14 +10,15 @@ public sealed class NativeTools(IPlatformPaths paths, ProcessRunner runner)
 {
     private static readonly ConcurrentDictionary<string, Lazy<Task<ToolCapabilities>>> Shared = new();
     internal static IReadOnlyList<string> EncoderTools { get; } =
-        ["ffmpeg", "ffprobe", "magick", "cjxl", "djxl", "avifenc", "avifdec", "heif-enc", "heif-dec", "ssimulacra2", "vmaf", "exiftool"];
-    internal static IReadOnlyList<string> VmafModels { get; } = ["vmaf_v1.0.16_3d0h.json", "vmaf_v1.0.16_1d5h_2160.json"];
+        ["ffmpeg", "ffprobe", "magick", "cjxl", "djxl", "avifenc", "avifdec", "heif-enc", "heif-dec", "ssimulacra2", "ffmpeg-vmaf", "exiftool"];
+    internal static IReadOnlyList<string> VmafModels { get; } = ["vmaf_v1.0.16_3d0h.json", "vmaf_v1.0.16_1d5h_2160.json", "vmaf_v1.0.16_hfr_3d0h.json", "vmaf_v1.0.16_hfr_1d5h_2160.json"];
     public string CacheDirectory => paths.Cache;
     public string NativeDirectory => paths.Native;
     public ToolCapabilities? Capabilities { get; private set; }
 
     public string PathFor(string name)
     {
+        if (OperatingSystem.IsAndroid()) return Path.Combine(paths.Native, "libpixseek" + name + ".so");
         var executable = name + (OperatingSystem.IsWindows() ? ".exe" : "");
         foreach (var directory in new[] { paths.Native, Path.Combine(paths.Native, "compression", "bin"), Path.Combine(paths.Native, "compression"), Path.Combine(paths.Native, "media", "bin") })
         {
@@ -29,15 +30,25 @@ public sealed class NativeTools(IPlatformPaths paths, ProcessRunner runner)
         return Path.Combine(paths.Native, executable);
     }
 
-    public string? ModelPath(string filename)
+    internal string MetricExecutable => OperatingSystem.IsLinux() && !OperatingSystem.IsAndroid()
+        ? PathFor("ffmpeg-vmaf") : PathFor("ffmpeg");
+
+    // Android supplies the actual MediaCodec components for this source. First trial verifies the bitstream.
+    public static NativeTools ForAndroid(IPlatformPaths paths, ProcessRunner runner, IReadOnlyList<EncoderDescriptor> encoders)
     {
-        foreach (var directory in new[] { Path.Combine(paths.Native, "models", "vmaf_v1.0.16"), Path.Combine(paths.Native, "compression", "models", "vmaf_v1.0.16"), paths.Models })
-            if (File.Exists(Path.Combine(directory, filename))) return Path.Combine(directory, filename);
-        return null;
+        if (!OperatingSystem.IsAndroid()) throw new PlatformNotSupportedException();
+        return new(paths,runner)
+        {
+            Capabilities = new("FFmpeg/NDK", "", null, false, false, paths.Native, "MediaCodec")
+            {
+                Encoders = encoders, VideoMetrics = true, Fingerprint = VideoCalibration.Version
+            }
+        };
     }
 
     public async Task<ToolCapabilities> DetectAsync(CancellationToken ct = default)
     {
+        VideoWorkspace.Recover(paths.Cache);
         // A fixture/application can construct many NativeTools instances. Share expensive probes;
         // cancellation of one caller must not poison detection for every other caller.
         var signature = new StringBuilder(Path.GetFullPath(paths.Native));
@@ -45,11 +56,6 @@ public sealed class NativeTools(IPlatformPaths paths, ProcessRunner runner)
         {
             var file = new FileInfo(PathFor(name));
             signature.Append('|').Append(file.FullName).Append(':').Append(file.Exists ? file.Length : -1).Append(':').Append(file.Exists ? file.LastWriteTimeUtc.Ticks : 0);
-        }
-        foreach (var name in NativeTools.VmafModels)
-        {
-            var model = ModelPath(name);
-            if (model != null) signature.Append('|').Append(model).Append(':').Append(File.GetLastWriteTimeUtc(model).Ticks);
         }
         // Refresh driver/device availability periodically, even without a restart.
         signature.Append('|').Append(DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 600);

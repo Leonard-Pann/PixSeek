@@ -5,9 +5,9 @@ using Microsoft.Extensions.Logging;
 
 namespace PixSeek.Media;
 public sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
-public sealed class ProcessRunner(ILogger<ProcessRunner> logger)
+public class ProcessRunner(ILogger<ProcessRunner> logger)
 {
-    public async Task<ProcessResult> RunAsync(string executable, IEnumerable<string> arguments, CancellationToken ct = default, Action<string>? onOutput = null, TimeSpan? timeout = null, string? workingDirectory = null)
+    public virtual async Task<ProcessResult> RunAsync(string executable, IEnumerable<string> arguments, CancellationToken ct = default, Action<string>? onOutput = null, TimeSpan? timeout = null, string? workingDirectory = null)
     {
         if (!File.Exists(executable))
             throw new FileNotFoundException($"Outil embarqué absent : {executable}. Exécutez scripts/bootstrap-windows.ps1.", executable);

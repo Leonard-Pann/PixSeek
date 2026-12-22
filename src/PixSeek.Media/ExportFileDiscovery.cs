@@ -12,7 +12,7 @@ public static class ExportFileDiscovery
     };
     private static readonly HashSet<string> AdditionalVideos = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".3gp", ".3g2", ".ogv", ".mpeg", ".mpg", ".ts", ".vob", ".mxf", ".flv", ".f4v", ".divx", ".mts", ".m2ts", ".m2v", ".dv", ".qt"
+        ".ogv", ".ts", ".vob", ".mxf", ".flv", ".f4v", ".divx", ".mts", ".m2ts", ".m2v", ".dv", ".qt"
     };
     private static readonly HashSet<string> Sidecars = new(StringComparer.OrdinalIgnoreCase)
     { ".xmp", ".aae", ".srt", ".ass", ".ssa", ".vtt", ".thm", ".json", ".xml", ".mie", ".dop", ".pp3", ".on1", ".cos", ".col", ".nksc", ".icc", ".icm" };

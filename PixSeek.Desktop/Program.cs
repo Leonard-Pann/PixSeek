@@ -1,6 +1,7 @@
 using System;
 using Avalonia;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -57,7 +58,10 @@ sealed class Program
 
             EmbeddedVideoSession.InitializeNative();
             using var vlc = new LibVLCSharp.Shared.LibVLC("--quiet");
-            var json = JsonSerializer.Serialize(new { Version = typeof(Program).Assembly.GetName().Version?.ToString(3), DotNet = Environment.Version.ToString(), tools.FfmpegVersion, tools.MagickVersion, tools.Av1Encoder, tools.Jxl, tools.Avif, tools.NativeDirectory, SqliteVec = db.VectorStatus, AI = ai, LibVlc = vlc.Version }, new JsonSerializerOptions { WriteIndented = true });
+            var json = JsonSerializer.Serialize(new { Version = typeof(Program).Assembly.GetName().Version?.ToString(3), DotNet = Environment.Version.ToString(), tools.FfmpegVersion, tools.MagickVersion, tools.Av1Encoder,
+                tools.VideoMetrics, VideoEncoders = VideoCalibration.Candidates(tools.Encoders)
+                    .Select(e => new { e.Id, e.Hardware, e.RateControl }).ToArray(),
+                tools.Jxl, tools.Avif, tools.NativeDirectory, SqliteVec = db.VectorStatus, AI = ai, LibVlc = vlc.Version }, new JsonSerializerOptions { WriteIndented = true });
             if (output != null)
                 await File.WriteAllTextAsync(output, json);
             Console.WriteLine(json);

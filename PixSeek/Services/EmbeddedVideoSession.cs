@@ -31,7 +31,9 @@ public sealed class EmbeddedVideoSession : IAsyncDisposable
         if (Directory.Exists(staged))
         {
             Environment.SetEnvironmentVariable("VLC_PLUGIN_PATH", Path.Combine(staged, "plugins"));
-            LibVLCSharp.Shared.Core.Initialize(Path.Combine(staged, "lib"));
+            // The Linux launcher sets LD_LIBRARY_PATH. LibVLCSharp rejects a directory on Linux.
+            if (OperatingSystem.IsLinux()) LibVLCSharp.Shared.Core.Initialize();
+            else LibVLCSharp.Shared.Core.Initialize(Path.Combine(staged, "lib"));
         }
         else
             LibVLCSharp.Shared.Core.Initialize();

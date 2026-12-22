@@ -183,6 +183,10 @@ public static class MediaFormats
         ".avi",
         ".webm",
         ".m4v",
+        ".mpg",
+        ".mpeg",
+        ".3gp",
+        ".3g2",
         ".mts",
         ".m2ts",
         ".wmv"
