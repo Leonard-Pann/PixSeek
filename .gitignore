@@ -13,6 +13,11 @@ __pycache__/
 .env
 *.keystore
 *.jks
+/build/android/signing/
+/build/android/assets/
+/build/androidbuild/
+/build/linuxbuild/
+/build/windowsbuild/
 
 # Données privées et dépendances préparées localement
 /TestDataset/

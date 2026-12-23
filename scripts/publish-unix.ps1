@@ -1,4 +1,4 @@
-param([ValidateSet('linux-x64','osx-arm64','osx-x64')][string]$Rid='linux-x64',[switch]$SkipBootstrap,[switch]$SkipArchive)
+param([ValidateSet('linux-x64','osx-arm64','osx-x64')][string]$Rid='linux-x64',[switch]$SkipBootstrap,[switch]$SkipArchive,[string]$ArchiveDirectory)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot -Parent
 $native=Join-Path $repo "runtimes/$Rid/native"
@@ -75,7 +75,7 @@ if(!$IsWindows) {
 }
 & "$PSScriptRoot/verify-unix-release.ps1" -Path $working -Rid $Rid
 if(!$SkipArchive) {
- $archives=Join-Path $repo 'artifacts/releases'
+ $archives=if ($ArchiveDirectory) { $ArchiveDirectory } else { Join-Path $repo 'artifacts/releases' }
  New-Item -ItemType Directory -Path $archives -Force | Out-Null
  $archive=Join-Path $archives "PixSeek-$version-$Rid.tar.gz"
  $packRoot=if($Rid -like 'osx-*'){$bundle}else{$output}

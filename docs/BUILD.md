@@ -4,6 +4,20 @@ Exécuter les commandes depuis la racine du dépôt avec PowerShell 7 et un SDK 
 
 Les versions NuGet sont centralisées dans [Directory.Packages.props](../Directory.Packages.props). Garder les fichiers `packages.lock.json` avec leurs projets. Les versions et SHA-256 des outils natifs se trouvent dans [tools/binaries](../tools/binaries).
 
+## Publication rapide
+
+Sur un poste déjà préparé, lancer une commande à la fois avec PowerShell 7. Les scripts fonctionnent aussi depuis leur propre dossier avec `./Build.ps1`.
+
+| Plateforme | Commande depuis la racine | Résultat |
+|---|---|---|
+| Android | `./build/android/Build.ps1` | `build/androidbuild/PixSeek.apk` et `PixSeek-Signed.apk` |
+| Linux x64 | `./build/linux/Build.ps1` | `build/linuxbuild/PixSeek-<version>-linux-x64.tar.gz` et son SHA-256 |
+| Windows x64 | `./build/windows/Build.ps1` | `build/windowsbuild/PixSeek-win-x64.zip` |
+
+Installer l’APK signé. Le script Android utilise directement `build/android/assets/` et les fichiers locaux `build/android/signing/pixseek-release.keystore` et `build/android/signing/password.txt`. Conserver une sauvegarde privée de ces fichiers, exclus de Git. Les archives de bureau sont autonomes. Extraire leur contenu avant de lancer PixSeek.
+
+Les scripts réutilisent les dépendances natives et les modèles présents sur le poste. Pour préparer une nouvelle machine, suivre les sections ci-dessous.
+
 ## Windows x64
 
 Le premier amorçage utilise `curl.exe`, `tar` compatible 7z et les redistribuables Visual C++ de Visual Studio indiqués dans [le verrou MSVC](../tools/binaries/msvc-win-x64.lock.json). Si la détection échoue, `stage-windows-crt.ps1 -RedistPath` accepte le répertoire de cette version.
