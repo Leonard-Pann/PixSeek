@@ -6,6 +6,7 @@ param(
     [string]$KeyAlias = 'pixseek',
     [string]$AssetsDirectory,
     [string]$OutputDirectory,
+    [switch]$Compact,
     [switch]$SkipPrepare,
     [switch]$EmulatorOnly
 )
@@ -20,6 +21,17 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $AndroidSdkDirectory build-tools/36.0.0))) { throw 'Android SDK build-tools 36.0.0 required.' }
     if (!(Test-Path -LiteralPath (Join-Path $JavaSdkDirectory bin/keytool.exe))) { throw 'JDK 21 required.' }
     if (!$SkipPrepare) { & "$PSScriptRoot/prepare-android.ps1" }
+    if (!$AssetsDirectory) { $AssetsDirectory = Join-Path $repo 'artifacts/android/assets' }
+    if (!$Compact) {
+        $staging = Join-Path $repo 'artifacts/android-fp32/assets'
+        $python = Join-Path $repo 'artifacts/android/python-env/Scripts/python.exe'
+        $arguments = @("$repo/tools/models/android-fp32.py", "$repo/models", $AssetsDirectory, $staging)
+        if (Test-Path -LiteralPath $python) { & $python @arguments }
+        elseif (Get-Command uv -ErrorAction SilentlyContinue) { uv run --no-project --python 3.13 --with onnx==1.19.1 python @arguments }
+        else { python @arguments }
+        if ($LASTEXITCODE) { throw 'Échec de la préparation des poids Android FP32.' }
+        $AssetsDirectory = $staging
+    }
     & "$PSScriptRoot/prepare-video-native.ps1" -Target android
     if (!$KeyStore -or !$PasswordFile) {
         $signing = (New-Item -ItemType Directory -Path artifacts/android/signing -Force).FullName

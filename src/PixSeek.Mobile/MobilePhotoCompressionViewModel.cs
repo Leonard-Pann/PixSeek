@@ -20,7 +20,7 @@ public partial class MobileViewModel
     [RelayCommand] private void OpenPhotoCompression()
     {
         if (!PhotoCompressionSupported || IsCompressingPhotos) return;
-        photoSelection = (ViewerOpen ? new[] { _visible[_viewerIndex].Media } : _visible.Where(r => _selection.Contains(r.Media.Id)).Select(r => r.Media))
+        photoSelection = (ViewerOpen ? new[] { _viewerResults[_viewerIndex].Media } : _visible.Where(r => _selection.Contains(r.Media.Id)).Select(r => r.Media))
             .ToArray();
         if (photoSelection.Count == 0) { Error = Text["SelectPhotos"]; return; }
         CloseViewer(); PhotoExportStatus = Text["CompressPhotos"] + " · " + photoSelection.Count; PhotoExportProgress = 0;
@@ -36,7 +36,11 @@ public partial class MobileViewModel
         {
             Library.Stop(); await Library.Completion;
             var result = await exporter.ExportPhotosAsync(photoSelection, (CompressionPreset)Math.Clamp(PhotoModeIndex, 0, 2),
-                new Progress<EncodingProgress>(p => { PhotoExportProgress = p.Fraction * 100; PhotoExportStatus = p.Message; }), photoExportCancellation.Token);
+                new Progress<EncodingProgress>(p =>
+                {
+                    if (!IsCompressingPhotos || p.Fraction >= 1) return;
+                    PhotoExportProgress = p.Fraction * 100; PhotoExportStatus = p.Message;
+                }), photoExportCancellation.Token);
             if (result != null)
             {
                 PhotoExportProgress = 100;

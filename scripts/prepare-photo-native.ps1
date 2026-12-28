@@ -16,7 +16,7 @@ try {
     $lock = Get-Content tools/binaries/photo-native.lock.json -Raw | ConvertFrom-Json
     $source = Join-Path $root src/libjxl
     if (!(Test-Path -LiteralPath (Join-Path $source .git))) {
-        git clone --no-checkout $lock.repository $source
+        git clone $lock.repository $source
         if ($LASTEXITCODE) { throw 'libjxl clone failed' }
     }
     # zlib's upstream CMake renames this tracked header during out-of-tree configuration.

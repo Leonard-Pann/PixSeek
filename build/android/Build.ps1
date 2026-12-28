@@ -1,5 +1,5 @@
 #requires -Version 7.0
-param([string]$AndroidSdkDirectory = '', [string]$JavaSdkDirectory = '')
+param([string]$AndroidSdkDirectory = '', [string]$JavaSdkDirectory = '', [switch]$Compact)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 $key = Join-Path $PSScriptRoot 'signing/pixseek-release.keystore'

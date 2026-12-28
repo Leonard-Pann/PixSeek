@@ -6,8 +6,8 @@
     <OutputType>Exe</OutputType>
     <ApplicationId>app.pixseek.mobile</ApplicationId>
     <ApplicationTitle>PixSeek</ApplicationTitle>
-    <ApplicationVersion>302</ApplicationVersion>
-    <ApplicationDisplayVersion>0.3.2</ApplicationDisplayVersion>
+    <ApplicationVersion>303</ApplicationVersion>
+    <ApplicationDisplayVersion>0.3.3</ApplicationDisplayVersion>
     <RuntimeIdentifiers>android-arm64;android-arm;android-x64;android-x86</RuntimeIdentifiers>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <!-- Keep the Mono/JNI debug path consistent with the verified Android configuration. -->

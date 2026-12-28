@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Markup.Xaml;
 using Avalonia.VisualTree;
 using PixSeek.Core;
 
@@ -14,8 +13,13 @@ public partial class MobileShell : UserControl
     private MobileViewModel? Model => DataContext as MobileViewModel;
     public MobileShell()
     {
-        AvaloniaXamlLoader.Load(this);
+        InitializeComponent();
         Focusable = true;
+        PanelOverlay.PropertyChanged += (_, e) =>
+        {
+            if (e.Property == IsVisibleProperty && PanelOverlay.IsVisible)
+                PanelScroll.Offset = default;
+        };
         SizeChanged += (_, _) => Model?.UpdateWidth(Bounds.Width);
         Loaded += (_, _) =>
         {
@@ -57,7 +61,7 @@ public partial class MobileShell : UserControl
     }
     private async void RemoveFolderClicked(object? sender, RoutedEventArgs e)
     {
-        if (sender is Control { DataContext: LibraryFolder folder } && Model != null) await Model.RemoveFolderCommand.ExecuteAsync(folder);
+        if (sender is Control { DataContext: MobileFolder item } && Model != null) await Model.RemoveFolderCommand.ExecuteAsync(item.Folder);
     }
     private async void RemovePersonClicked(object? sender, RoutedEventArgs e)
     {
@@ -65,9 +69,9 @@ public partial class MobileShell : UserControl
     }
     private async void RecursiveChanged(object? sender, RoutedEventArgs e)
     {
-        if (sender is CheckBox { DataContext: LibraryFolder folder } box && Model != null && box.IsChecked != folder.Recursive)
+        if (sender is CheckBox { DataContext: MobileFolder item } box && Model != null)
         {
-            try { await Model.Database.SetFolderRecursiveAsync(folder.Id, box.IsChecked == true); Model.Library.QueueScan(); }
+            try { await Model.Database.SetFolderRecursiveAsync(item.Folder.Id, box.IsChecked == true); Model.Library.QueueScan(); }
             catch (Exception error) { Model.Error = error.Message; }
         }
     }

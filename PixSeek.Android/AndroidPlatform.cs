@@ -68,13 +68,15 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             AndroidAssetCopy.Copy(assets, "asset-index.json", manifestPath);
             using var manifest = File.OpenRead(manifestPath);
             var files = (await JsonSerializer.DeserializeAsync<List<BundleAsset>>(manifest, cancellationToken: ct))!;
-            long copied = 0;
+            var processed = 0;
             foreach (var asset in files)
             {
                 ct.ThrowIfCancellationRequested();
+                progress.Report($"PixSeek\n{++processed} / {files.Count}");
                 var destination = Path.GetFullPath(Path.Combine(Paths.Data, asset.Path.Replace('/', Path.DirectorySeparatorChar)));
                 if (!destination.StartsWith(Paths.Data + Path.DirectorySeparatorChar, StringComparison.Ordinal)) throw new InvalidDataException("Invalid bundled asset path.");
-                if (File.Exists(destination) && new FileInfo(destination).Length == asset.Size) continue;
+                if (!asset.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(destination) && new FileInfo(destination).Length == asset.Size) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                 var temporary = destination + ".partial";
                 AndroidAssetCopy.Copy(assets, asset.Path, temporary);
@@ -82,8 +84,6 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
                     if (verify.Length != asset.Size || !Convert.ToHexString(await SHA256.HashDataAsync(verify, ct)).Equals(asset.Sha256, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Corrupt bundled asset: " + asset.Path);
                 File.Move(temporary, destination, true);
-                copied++;
-                progress.Report("PixSeek\n" + copied + " / " + files.Count);
             }
         }, ct);
     }
@@ -94,9 +94,13 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
           (OperatingSystem.IsAndroidVersionAtLeast(34) && Granted(_activity, Manifest.Permission.ReadMediaVisualUserSelected))
         : Granted(_activity, Manifest.Permission.ReadExternalStorage);
 
-    private async Task RequestMediaPermissionAsync(CancellationToken ct)
+    public bool LimitedAccess => OperatingSystem.IsAndroidVersionAtLeast(34)
+        && Granted(_activity, Manifest.Permission.ReadMediaVisualUserSelected)
+        && (!Granted(_activity, Manifest.Permission.ReadMediaImages) || !Granted(_activity, Manifest.Permission.ReadMediaVideo));
+
+    public async Task RequestGalleryAsync(bool changeSelection, CancellationToken ct)
     {
-        if (HasMediaPermission) return;
+        if (HasMediaPermission && !(changeSelection && LimitedAccess)) return;
         await _pickGate.WaitAsync(ct);
         try
         {
@@ -105,7 +109,12 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
                 ? [Manifest.Permission.ReadMediaImages, Manifest.Permission.ReadMediaVideo, Manifest.Permission.ReadMediaVisualUserSelected]
                 : OperatingSystem.IsAndroidVersionAtLeast(33)
                     ? [Manifest.Permission.ReadMediaImages, Manifest.Permission.ReadMediaVideo] : [Manifest.Permission.ReadExternalStorage];
-            _activity.RunOnUiThread(() => _activity.RequestPermissions(names, PermissionCode));
+            var pending = _permissions;
+            _activity.RunOnUiThread(() =>
+            {
+                try { _activity.RequestPermissions(names, PermissionCode); }
+                catch (Exception e) { pending.TrySetException(e); }
+            });
             await _permissions.Task.WaitAsync(ct);
             if (!HasMediaPermission) throw new UnauthorizedAccessException("Media access denied. Use the Android photo picker or select a folder.");
         }
@@ -152,7 +161,8 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
         if (selected.Count == 0) return null;
         var root = AUri.Parse(selected[0])!;
         var document = DocumentsContract.BuildDocumentUriUsingTree(root, DocumentsContract.GetTreeDocumentId(root));
-        using var cursor = _resolver.Query(document!, [DocumentsContract.Document.ColumnDisplayName], null, null, null);
+        using var query = Query(document!, [DocumentsContract.Document.ColumnDisplayName]);
+        var cursor = query.Cursor;
         var name = cursor?.MoveToFirst() == true ? cursor.GetString(0) ?? "Folder" : "Folder";
         return new(selected[0], name, "tree");
     }
@@ -171,7 +181,7 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
     }
     public async Task<IReadOnlyList<DeviceAlbum>> AlbumsAsync(CancellationToken ct)
     {
-        await RequestMediaPermissionAsync(ct);
+        await RequestGalleryAsync(false, ct);
         return await Task.Run(() =>
         {
             var albums = new Dictionary<string, (string Name, int Count)>();
@@ -179,7 +189,8 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             {
                 try
                 {
-                    using var cursor = _resolver.Query(collection, ["bucket_id", "bucket_display_name"], null, null, null);
+                    using var query = Query(collection, ["bucket_id", "bucket_display_name"]);
+                    var cursor = query.Cursor;
                     while (cursor?.MoveToNext() == true)
                     {
                         ct.ThrowIfCancellationRequested();
@@ -192,10 +203,21 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             return (IReadOnlyList<DeviceAlbum>)albums.OrderBy(a => a.Value.Name).Select(a => new DeviceAlbum(a.Key, a.Value.Name, a.Value.Count)).ToArray();
         }, ct);
     }
-    private static IEnumerable<AUri> Collections()
+    // Disposing the JNI wrapper alone does not close the provider's CursorWindow.
+    private sealed class MediaQuery(ICursor cursor) : IDisposable
     {
-        yield return MediaStore.Images.Media.ExternalContentUri!;
-        yield return MediaStore.Video.Media.ExternalContentUri!;
+        public ICursor Cursor => cursor;
+        public void Dispose() { try { cursor.Close(); } finally { cursor.Dispose(); } }
+    }
+    private MediaQuery Query(AUri uri, string[]? projection, string? selection = null, string[]? args = null, string? sort = null)
+        => new(_resolver.Query(uri, projection, selection, args, sort) ?? throw new IOException("Media provider unavailable."));
+
+    private IEnumerable<AUri> Collections()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33) || LimitedAccess || Granted(_activity, Manifest.Permission.ReadMediaImages))
+            yield return MediaStore.Images.Media.ExternalContentUri!;
+        if (!OperatingSystem.IsAndroidVersionAtLeast(33) || LimitedAccess || Granted(_activity, Manifest.Permission.ReadMediaVideo))
+            yield return MediaStore.Video.Media.ExternalContentUri!;
     }
     public Task<IReadOnlyList<DeviceMedia>> EnumerateAsync(MobileSource source, bool recursive, CancellationToken ct) => Task.Run(async () =>
     {
@@ -205,7 +227,7 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             foreach (var uri in source.Items ?? [])
             {
                 try { selected.Add(await DescribeAsync(uri, ct)); }
-                catch (Java.IO.FileNotFoundException) { }
+                catch (Exception ex) when (ex is Java.IO.FileNotFoundException or Java.Lang.SecurityException or IOException) { }
             }
             return (IReadOnlyList<DeviceMedia>)selected;
         }
@@ -219,13 +241,15 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             try
             {
                 string[] columns = video ? ["_id", "_display_name", "_size", "date_modified", "width", "height", "duration"] : ["_id", "_display_name", "_size", "date_modified", "width", "height"];
-                using var cursor = _resolver.Query(collection, columns, source.Kind == "album" ? "bucket_id=?" : null,
+                using var query = Query(collection, columns, source.Kind == "album" ? "bucket_id=?" : null,
                     source.Kind == "album" ? [source.BucketId!] : null, "date_modified DESC");
+                var cursor = query.Cursor;
                 allowedCollections++;
                 while (cursor?.MoveToNext() == true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    media.Add(new(ContentUris.WithAppendedId(collection, cursor.GetLong(0))!.ToString()!, cursor.GetString(1) ?? "media",
+                    using var uri = ContentUris.WithAppendedId(collection, cursor.GetLong(0))!;
+                    media.Add(new(uri.ToString()!, cursor.GetString(1) ?? "media",
                         video ? MediaType.Video : MediaType.Image, cursor.IsNull(2) ? 0 : cursor.GetLong(2),
                         DateTimeOffset.FromUnixTimeSeconds(cursor.IsNull(3) ? 0 : cursor.GetLong(3)).UtcDateTime,
                         cursor.IsNull(4) ? 0 : cursor.GetInt(4), cursor.IsNull(5) ? 0 : cursor.GetInt(5), video && !cursor.IsNull(6) ? cursor.GetLong(6) : 0));
@@ -246,8 +270,8 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
             ct.ThrowIfCancellationRequested();
             if (!seen.Add(id)) continue;
             var children = DocumentsContract.BuildChildDocumentsUriUsingTree(root, id)!;
-            using var cursor = _resolver.Query(children, ["document_id", "_display_name", "mime_type", "_size", "last_modified"], null, null, null);
-            if (cursor == null) throw new IOException("Document provider unavailable.");
+            using var query = Query(children, ["document_id", "_display_name", "mime_type", "_size", "last_modified"]);
+            var cursor = query.Cursor;
             while (cursor.MoveToNext())
             {
                 ct.ThrowIfCancellationRequested();
@@ -264,7 +288,8 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
     public Task<DeviceMedia> DescribeAsync(string uri, CancellationToken ct) => Task.Run(() =>
     {
         ct.ThrowIfCancellationRequested();
-        using var cursor = _resolver.Query(AUri.Parse(uri)!, null, null, null, null);
+        using var query = Query(AUri.Parse(uri)!, null);
+        var cursor = query.Cursor;
         if (cursor?.MoveToFirst() != true) throw new IOException("This media is no longer accessible.");
         string Text(string column) { var index = cursor.GetColumnIndex(column); return index < 0 || cursor.IsNull(index) ? "" : cursor.GetString(index) ?? ""; }
         long Number(string column) => long.TryParse(Text(column), out var n) ? n : 0;
@@ -321,9 +346,20 @@ public sealed partial class AndroidPlatform : IMobilePlatform, IMobileBootstrap
     }, ct);
     private ABitmap Decode(string uri, int maxSize)
     {
-        var parsed = uri.StartsWith("content:", StringComparison.Ordinal) ? AUri.Parse(uri)! : AUri.FromFile(new Java.IO.File(uri))!;
+        using var parsed = uri.StartsWith("content:", StringComparison.Ordinal) ? AUri.Parse(uri)! : AUri.FromFile(new Java.IO.File(uri))!;
         using var source = ImageDecoder.CreateSource(_resolver, parsed);
-        return ImageDecoder.DecodeBitmap(source, new HeaderListener(maxSize));
+        using var listener = new HeaderListener(maxSize);
+        try { return ImageDecoder.DecodeBitmap(source, listener); }
+        catch (Exception e) when (e is Java.IO.IOException or IOException)
+        {
+            using var input = OpenDocument(parsed, false);
+            if (!input.CanSeek || input.Length is < 12 or > 134217728) throw;
+            var header = new byte[12];
+            input.ReadExactly(header);
+            if (!AndroidJxl.IsJxl(header)) throw;
+            input.Position = 0;
+            return AndroidJxl.Decode(input, maxSize);
+        }
     }
     private sealed class HeaderListener(int maxSize) : Java.Lang.Object, ImageDecoder.IOnHeaderDecodedListener
     {

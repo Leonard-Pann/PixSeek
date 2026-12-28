@@ -1,12 +1,12 @@
 using System.Text.Json;
-using System.Threading.Channels;
+using System.Collections.Concurrent;
 using PixSeek.AI;
 using PixSeek.Core;
 using PixSeek.Infrastructure;
 
 namespace PixSeek.Mobile;
 
-/// <summary>Foreground mobile pipeline. Two independent consumers keep thumbnails and face work
+/// <summary>Foreground mobile pipeline. Two independent workers keep thumbnails and face work
 /// responsive while the semantic encoder is running. Persistent signatures resume interrupted work.</summary>
 public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, PeopleRepository people,
     ModelManager models, MobileEmbeddingService embeddings, FaceEmbeddingService faces)
@@ -15,7 +15,11 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
     private readonly JobControl _control = new();
     private CancellationTokenSource? _lifetime;
     private Task _running = Task.CompletedTask;
-    private bool _refreshRequested;
+    private volatile bool _refreshRequested;
+    private (int Count, string? First) _lastIssues;
+    private bool _reportedEmptySelection;
+    public event Action<int, string>? ScanIssues;
+    public event Action? EmptySelection;
     public event Action<WorkProgress>? Progress;
     public event Action? Changed;
     public event Action<string>? Error;
@@ -45,6 +49,7 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
         }
         finally { _sourcesGate.Release(); }
         await db.AddContentSourceAsync(source.Uri, source.Name, true, ct);
+        if (source.Kind == "gallery") _reportedEmptySelection = false;
         QueueScan();
     }
     public async Task RemoveAsync(LibraryFolder folder, CancellationToken ct)
@@ -71,7 +76,8 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
     {
         if (_lifetime is { IsCancellationRequested: false }) { QueueScan(); return; }
         _lifetime?.Dispose(); _lifetime = new();
-        _running = Task.Run(() => MonitorAsync(_lifetime.Token));
+        var token = _lifetime.Token;
+        _running = Task.Run(() => MonitorAsync(token));
     }
     public void QueueScan() { _refreshRequested = true; }
     public void TogglePause() { IsPaused = !IsPaused; if (IsPaused) _control.Pause(); else _control.Resume(); }
@@ -81,9 +87,8 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
     {
         try
         {
-            await db.InitializeAsync(ct);
-            await db.ConfigureVectorsAsync(models.Version, models.Manifest.Dimensions, ct, "XLM-R + ViT-B/32 · int8");
-            await people.InitializeAsync(ct);
+            // MobileViewModel initializes the database once before starting the monitor.
+            // Returning from a picker must not reconfigure a live vector index.
             _refreshRequested = true;
             var lastScan = DateTime.MinValue;
             while (!ct.IsCancellationRequested)
@@ -102,6 +107,36 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
         catch (OperationCanceledException) { }
         catch (Exception e) { Error?.Invoke(e.Message); }
     }
+    // Read the links once per source. Reopening SQLite and its native extensions for
+    // every unchanged photo on each foreground resume is costly on a large gallery.
+    private async Task<Dictionary<string, MediaFile>> ReadLinkedAsync(long folderId, HashSet<long> scanned, CancellationToken ct)
+    {
+        await using var connection = await db.OpenAsync(ct);
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT m.Id, m.Payload, m.IndexedVersion, f.Signature
+            FROM MediaSource s JOIN MediaFile m ON m.Id=s.MediaFileId
+            LEFT JOIN FaceScan f ON f.MediaFileId=m.Id AND f.Status='Complete'
+            WHERE s.LibraryFolderId=$id AND m.Status!='Absent'
+            """;
+        command.Parameters.AddWithValue("$id", folderId);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var known = new Dictionary<string, MediaFile>(StringComparer.Ordinal);
+        while (await reader.ReadAsync(ct))
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = JsonSerializer.Deserialize<MediaFile>(reader.GetString(1))! with
+            {
+                Id = reader.GetInt64(0),
+                IndexedVersion = reader.IsDBNull(2) ? null : reader.GetString(2)
+            };
+            known.Add(file.FullPath, file);
+            if (!reader.IsDBNull(3) && reader.GetString(3) == PeopleRepository.Signature(file, faces.Version))
+                scanned.Add(file.Id);
+        }
+        return known;
+    }
+
     private async Task ScanAsync(CancellationToken ct)
     {
         await _scan.WaitAsync(ct);
@@ -109,6 +144,13 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
         try
         {
             var work = new List<MediaFile>();
+            var scanned = new HashSet<long>();
+            var issues = new ConcurrentDictionary<long, string>();
+            void RecordIssue(MediaFile media, Exception ex)
+            {
+                ct.ThrowIfCancellationRequested();
+                issues.TryAdd(media.Id, media.FileName + " · " + ex.Message);
+            }
             var folders = await db.FoldersAsync(ct);
             foreach (var source in Sources())
             {
@@ -117,18 +159,31 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
                 try
                 {
                     var found = await platform.EnumerateAsync(source, folder.Recursive, ct);
+                    if (source.Kind == "gallery")
+                    {
+                        var empty = platform.LimitedAccess && found.Count == 0;
+                        if (empty && !_reportedEmptySelection) EmptySelection?.Invoke();
+                        _reportedEmptySelection = empty;
+                    }
                     var present = new HashSet<string>(StringComparer.Ordinal);
+                    var known = await ReadLinkedAsync(folder.Id, scanned, ct);
                     foreach (var item in found)
                     {
                         ct.ThrowIfCancellationRequested();
-                        present.Add(item.Uri);
-                        var old = await db.FindAsync(item.Uri, ct);
-                        var same = old != null && old.SizeBytes == item.Size && old.LastModifiedAt == item.Modified && old.Status != "Absent";
-                        if (same)
+                        if (!present.Add(item.Uri)) continue;
+                        var linked = known.TryGetValue(item.Uri, out var old);
+                        old ??= await db.FindAsync(item.Uri, ct);
+                        if (old != null && old.SizeBytes == item.Size && old.LastModifiedAt == item.Modified && old.Status != "Absent")
                         {
-                            await db.LinkContentMediaAsync(old!.Id, folder.Id, ct);
+                            if (!linked) await db.LinkContentMediaAsync(old.Id, folder.Id, ct);
                             work.Add(old); continue;
                         }
+                        if (present.Count == 1 || present.Count % 50 == 0)
+                        {
+                            await _control.WaitAsync(ct);
+                            Progress?.Invoke(new(source.Name, present.Count - 1, found.Count, (present.Count - 1d) / found.Count));
+                        }
+                        if (old != null) scanned.Remove(old.Id);
                         if (old != null) await db.InvalidateVectorsAsync(old.Id, ct);
                         var media = new MediaFile { FullPath = item.Uri, DisplayName = item.Name, LibraryFolderId = folder.Id, SizeBytes = item.Size,
                             MediaType = item.Type, LastModifiedAt = item.Modified, Width = item.Width, Height = item.Height,
@@ -136,24 +191,27 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
                         var saved = await db.SaveMediaAsync(media, ct);
                         await db.LinkContentMediaAsync(saved.Id, folder.Id, ct);
                         work.Add(saved);
+                        if (work.Count % 100 == 0) Changed?.Invoke();
                     }
                     await db.ReconcileContentSourceAsync(folder.Id, present, ct);
                     await db.SetFolderStatusAsync(folder.Id, "Prêt", ct);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
+                    ct.ThrowIfCancellationRequested();
                     await db.SetFolderStatusAsync(folder.Id, e.Message, ct);
                     Error?.Invoke(source.Name + ": " + e.Message);
                 }
             }
             work = work.DistinctBy(m => m.Id).ToList();
             Changed?.Invoke();
-            var thumbnails = Channel.CreateBounded<MediaFile>(new BoundedChannelOptions(32) { SingleReader = true, SingleWriter = true });
-            var recognition = Channel.CreateBounded<MediaFile>(new BoundedChannelOptions(16) { SingleReader = true, SingleWriter = true });
+            // Each worker reads the same immutable snapshot, one item at a time. If a
+            // decoder fails, no producer can remain blocked on an abandoned channel.
             var thumbnailTask = Task.Run(async () =>
             {
-                await foreach (var media in thumbnails.Reader.ReadAllAsync(ct))
+                foreach (var media in work)
                 {
+                    ct.ThrowIfCancellationRequested();
                     await _control.WaitAsync(ct);
                     try
                     {
@@ -162,69 +220,62 @@ public sealed class MobileLibrary(IMobilePlatform platform, LibraryDatabase db, 
                         await db.UpdateThumbnailAsync(media.Id, path, ct);
                         Changed?.Invoke();
                     }
-                    catch (Exception e) when (e is not OperationCanceledException) { Error?.Invoke(media.FileName + ": " + e.Message); }
+                    catch (Exception e) when (e is not OperationCanceledException) { RecordIssue(media, e); }
                 }
             }, ct);
             var faceTask = Task.Run(async () =>
-            {
-                await foreach (var media in recognition.Reader.ReadAllAsync(ct))
-                {
-                    await _control.WaitAsync(ct);
-                    if (media.MediaType != MediaType.Image || await people.IsScannedAsync(media, faces.Version, ct)) continue;
-                    try { await people.SaveFacesAsync(media, await faces.DetectAsync(media.FullPath, ct), faces.Version, ct); }
-                    catch (Exception e) when (e is not OperationCanceledException)
-                    {
-                        await people.SaveFacesAsync(media, [], faces.Version, ct, e.Message);
-                        Error?.Invoke(media.FileName + ": " + e.Message);
-                    }
-                }
-            }, ct);
-            var completed = 0;
-            // Queue producers run independently from inference to prevent a slow face scan from
-            // delaying gallery thumbnails. Both queues are bounded; originals are never copied.
-            var produce = Task.Run(async () =>
-            {
-                try { foreach (var media in work) await thumbnails.Writer.WriteAsync(media, ct); }
-                finally { thumbnails.Writer.TryComplete(); }
-            }, ct);
-            var produceFaces = Task.Run(async () =>
-            {
-                try { foreach (var media in work) await recognition.Writer.WriteAsync(media, ct); }
-                finally { recognition.Writer.TryComplete(); }
-            }, ct);
-            try
             {
                 foreach (var media in work)
                 {
                     ct.ThrowIfCancellationRequested();
                     await _control.WaitAsync(ct);
-                    Progress?.Invoke(new(media.FileName, completed, work.Count, work.Count == 0 ? 0 : completed / (double)work.Count));
-                    if (media.IndexedVersion != models.Version)
+                    if (media.MediaType != MediaType.Image) continue;
+                    try
                     {
-                        try
-                        {
-                            var vectors = new List<FrameVector>();
-                            if (media.MediaType == MediaType.Image)
-                                vectors.Add(new(0, media.ThumbnailPath, await embeddings.GenerateImageEmbeddingAsync(media.FullPath, ct)));
-                            else
-                                foreach (var timestamp in VideoSampling.Timestamps(media.DurationMilliseconds, FrameInterval, MaxFrames))
-                                {
-                                    var frame = await platform.VideoFrameAsync(media, timestamp, ct);
-                                    vectors.Add(new(timestamp, frame, await embeddings.GenerateImageEmbeddingAsync(frame, ct)));
-                                }
-                            await db.SaveVectorsAsync(media, models.Version, vectors, ct);
-                        }
-                        catch (Exception e) when (e is not OperationCanceledException) { Error?.Invoke(media.FileName + ": " + e.Message); }
+                        if (scanned.Contains(media.Id)) continue;
+                        var detected = await faces.DetectAsync(media.FullPath, ct);
+                        await people.SaveFacesAsync(media, detected, faces.Version, ct);
                     }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        RecordIssue(media, e);
+                    }
+                }
+            }, ct);
+            var completed = 0;
+            var pending = work.Where(m => m.IndexedVersion != models.Version).ToArray();
+            try
+            {
+                foreach (var media in pending)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await _control.WaitAsync(ct);
+                    Progress?.Invoke(new(media.FileName, completed, pending.Length, completed / (double)pending.Length));
+                    try
+                    {
+                        var vectors = new List<FrameVector>();
+                        if (media.MediaType == MediaType.Image)
+                            vectors.Add(new(0, media.ThumbnailPath, await embeddings.GenerateImageEmbeddingAsync(media.FullPath, ct)));
+                        else
+                            foreach (var timestamp in VideoSampling.Timestamps(media.DurationMilliseconds, FrameInterval, MaxFrames))
+                            {
+                                var frame = await platform.VideoFrameAsync(media, timestamp, ct);
+                                vectors.Add(new(timestamp, frame, await embeddings.GenerateImageEmbeddingAsync(frame, ct)));
+                            }
+                        await db.SaveVectorsAsync(media, models.Version, vectors, ct);
+                        Changed?.Invoke();
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException) { RecordIssue(media, e); }
                     completed++;
-                    Progress?.Invoke(new(media.FileName, completed, work.Count, completed / (double)Math.Max(1, work.Count)));
                 }
             }
-            finally { await Task.WhenAll(produce, produceFaces, thumbnailTask, faceTask); }
+            finally { await Task.WhenAll(thumbnailTask, faceTask); }
             await people.PruneAsync(ct);
             Changed?.Invoke();
-            Progress?.Invoke(new("", completed, work.Count, 1));
+            var first = issues.OrderBy(i => i.Key).FirstOrDefault().Value;
+            if (first != null && _lastIssues != (issues.Count, first)) ScanIssues?.Invoke(issues.Count, first);
+            _lastIssues = (issues.Count, first);
         }
-        finally { IsBusy = false; _scan.Release(); }
+        finally { IsBusy = false; _scan.Release(); Progress?.Invoke(new("", 0, 0, 1)); }
     }
 }

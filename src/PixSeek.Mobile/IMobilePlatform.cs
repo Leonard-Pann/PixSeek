@@ -12,6 +12,8 @@ public sealed record DeviceMedia(string Uri, string Name, MediaType Type, long S
 public interface IMobilePlatform : IImageTensorSource
 {
     IPlatformPaths Paths { get; }
+    bool LimitedAccess => false;
+    Task RequestGalleryAsync(bool changeSelection, CancellationToken ct);
     Task<IReadOnlyList<DeviceAlbum>> AlbumsAsync(CancellationToken ct);
     Task<MobileSource?> PickTreeAsync(CancellationToken ct);
     Task<IReadOnlyList<string>> PickPhotosAsync(bool photosOnly, CancellationToken ct);

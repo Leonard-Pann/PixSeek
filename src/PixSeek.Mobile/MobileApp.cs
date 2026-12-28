@@ -7,12 +7,21 @@ namespace PixSeek.Mobile;
 
 public sealed class MobileApp : Application
 {
-    private static readonly TaskCompletionSource<IMobilePlatform> PlatformReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static TaskCompletionSource _platformReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly SemaphoreSlim Startup = new(1, 1);
     private static IMobilePlatform? _platform;
     public static IMobilePlatform Platform
     {
         get => _platform ?? throw new InvalidOperationException("Android Activity is not ready.");
-        set { _platform = value; PlatformReady.TrySetResult(value); }
+        set { _platform = value; _platformReady.TrySetResult(); }
+    }
+    public static void Detach(IMobilePlatform platform)
+    {
+        if (!ReferenceEquals(_platform, platform)) return;
+        Model?.Dispose();
+        Model = null;
+        _platform = null;
+        _platformReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
     public static MobileViewModel? Model { get; private set; }
     public override void Initialize() { Styles.Add(new FluentTheme()); Styles.Add(MobileTheme.Create()); }
@@ -37,14 +46,24 @@ public sealed class MobileApp : Application
     {
         try
         {
-            var platform = await PlatformReady.Task;
-            if (platform is IMobileBootstrap bootstrap)
-                await bootstrap.PrepareAsync(new Progress<string>(s => status.Text = s), default);
-            Model?.Dispose();
-            Model = new(platform);
-            var view = new MobileShell { DataContext = Model };
-            root.Content = view;
-            await Model.InitializeAsync();
+            await _platformReady.Task;
+            // Permission and document picker results belong to the current Activity.
+            // A completed readiness task must never retain the first Activity.
+            var platform = Platform;
+            await Startup.WaitAsync();
+            try
+            {
+                if (!ReferenceEquals(platform, _platform)) return;
+                if (platform is IMobileBootstrap bootstrap)
+                    await bootstrap.PrepareAsync(new Progress<string>(s => status.Text = s), default);
+                if (!ReferenceEquals(platform, _platform)) return;
+                Model?.Dispose();
+                Model = new(platform);
+                var view = new MobileShell { DataContext = Model };
+                root.Content = view;
+                await Model.InitializeAsync();
+            }
+            finally { Startup.Release(); }
         }
         catch (Exception e)
         {

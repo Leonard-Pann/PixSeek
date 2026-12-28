@@ -13,6 +13,10 @@ using PixSeek.Infrastructure;
 namespace PixSeek.Mobile;
 
 public sealed record MobileOption(long? Id, string Label);
+public sealed record MobileFolder(LibraryFolder Folder, MobileStrings Text)
+{
+    public bool IsTree => Folder.Path.StartsWith("content://", StringComparison.Ordinal);
+}
 public sealed class MobileRow(IReadOnlyList<MobileCell> cells) { public IReadOnlyList<MobileCell> Cells => cells; }
 public partial class MobileCell(MediaFile media, double width, Action<MobileCell> open, Action<MobileCell> select) : ObservableObject
 {
@@ -48,7 +52,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     public ObservableCollection<MobileRow> Rows { get; } = [];
     public ObservableCollection<MobileOption> Folders { get; } = [];
     public ObservableCollection<MobileOption> Persons { get; } = [];
-    public ObservableCollection<LibraryFolder> LibraryFolders { get; } = [];
+    public ObservableCollection<MobileFolder> LibraryFolders { get; } = [];
     public ObservableCollection<DeviceAlbum> Albums { get; } = [];
     public ObservableCollection<MobileFace> Faces { get; } = [];
     public ObservableCollection<MobileOption> Profiles { get; } = [];
@@ -59,6 +63,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     [ObservableProperty] private double _progress;
     [ObservableProperty] private bool _isIndexing;
     [ObservableProperty] private bool _isLoading;
+    [ObservableProperty] private bool _isSearching;
     [ObservableProperty] private bool _hasMedia;
     [ObservableProperty] private bool _isSelecting;
     [ObservableProperty] private int _selectedCount;
@@ -78,19 +83,31 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     [ObservableProperty] private int _maxFrames;
     public bool AddOpen => Panel == "add";
     public bool SettingsOpen => Panel == "settings";
+    public bool FiltersOpen => Panel == "filters";
+    public bool HasFilters => MediaTypeIndex > 0 || Folder?.Id != null || Person?.Id != null;
+    public string[] MediaTypes => [Text["AllMedia"], Text["Photos"], Text["Videos"]];
+    public bool LimitedAccess => Platform.LimitedAccess;
+    public string PauseLabel => Text[Library.IsPaused ? "Resume" : "Pause"];
+    public bool ShowWelcome => !HasMedia && !HasFilters && !HasQuery && !IsLoading && !IsIndexing;
+    public bool ShowNoMatches => !HasMedia && (HasFilters || HasQuery) && !IsSearching && !IsLoading;
     public bool PersonOpen => Panel == "person";
     public bool HasPanel => Panel.Length != 0;
     public string SelectionLabel => SelectedCount + " " + Text["Selected"];
     public bool HasError => Error.Length != 0;
     public bool HasQuery => Query.Length != 0;
-    public string Version => "PixSeek 0.3.2 · Android";
+    public string Version => "PixSeek 0.3.3 · Android";
+    public string ModelDescription => Models.Name + (Models.Manifest.Id.EndsWith("-int8", StringComparison.Ordinal) ? " · INT8" : " · FP32");
     private readonly HashSet<long> _selection = [];
     private List<SearchResult> _visible = [];
+    private IReadOnlyList<SearchResult> _viewerResults = [];
     private int _limit = 120, _generation, _viewerGeneration, _viewerIndex, _columns = 3;
     private double _cellWidth = 112;
     private CancellationTokenSource? _search, _viewer;
     private readonly CancellationTokenSource _lifetime = new();
-    private bool _ready, _refreshQueued, _savingEnabled, _loadMore;
+    private bool _ready, _refreshQueued, _savingEnabled, _loadMore, _refreshPending;
+    private int _refreshCount;
+    private bool _released;
+    private (string Query, float[] Vector)? _lastEmbedding;
     private DateTime _lastRefresh;
     public event Action? ScrollToTop;
     public MobileViewModel(IMobilePlatform platform)
@@ -104,20 +121,26 @@ public partial class MobileViewModel : ObservableObject, IDisposable
         FaceEngine = new(FaceModels, platform, platform.Paths);
         Library = new(platform, Database, People, Models, Embeddings, FaceEngine);
         Settings = new(platform.Paths);
-        Text = new(Settings.Current.Language);
+        Text = new(File.Exists(Path.Combine(platform.Paths.Data, "settings.json"))
+            ? Settings.Current.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
         ThemeIndex = Settings.Current.Theme == "Sombre" ? 1 : Settings.Current.Theme == "Clair" ? 2 : 0;
         LanguageIndex = Math.Max(0, Array.IndexOf(new[] { "en", "fr", "it", "de", "es" }, Text.Language));
         FrameInterval = Settings.Current.FrameIntervalSeconds;
-        MaxFrames = Math.Min(24, Settings.Current.MaxVideoFrames);
+        MaxFrames = File.Exists(Path.Combine(platform.Paths.Data, "settings.json"))
+            ? Math.Clamp(Settings.Current.MaxVideoFrames, 1, 120) : 24;
         Library.FrameInterval = FrameInterval; Library.MaxFrames = MaxFrames;
         ApplyTheme();
         Library.Progress += p => Dispatcher.UIThread.Post(() =>
         {
-            IsIndexing = p.Total > 0 && p.Completed < p.Total;
+            if (!foreground || _lifetime.IsCancellationRequested) return;
+            var active = p.Total > 0 && p.Completed < p.Total;
+            if (IsIndexing != active) Platform.KeepScreenOn(active);
+            IsIndexing = active;
             Status = p.Message; Counter = $"{p.Completed} / {p.Total}"; Progress = p.Fraction * 100;
-            Platform.KeepScreenOn(IsIndexing);
         });
         Library.Error += message => Dispatcher.UIThread.Post(() => Error = message);
+        Library.EmptySelection += () => Dispatcher.UIThread.Post(() => Error = Text["EmptySelection"]);
+        Library.ScanIssues += (count, first) => Dispatcher.UIThread.Post(() => Error = string.Format(Text["ScanErrors"], count) + "\n" + first);
         Library.Changed += () => Dispatcher.UIThread.Post(QueueRefresh);
         _savingEnabled = true;
     }
@@ -129,38 +152,57 @@ public partial class MobileViewModel : ObservableObject, IDisposable
             await Task.Run(async () =>
             {
                 await Database.InitializeAsync(_lifetime.Token);
-                await Database.ConfigureVectorsAsync(Models.Version, Models.Manifest.Dimensions, _lifetime.Token);
+                await Database.ConfigureVectorsAsync(Models.Version, Models.Manifest.Dimensions, _lifetime.Token, ModelDescription);
                 await People.InitializeAsync(_lifetime.Token);
             });
+            _lifetime.Token.ThrowIfCancellationRequested();
             _ready = true;
             await RefreshOptionsAsync();
             await RefreshAsync();
-            Library.Start();
+            if (foreground && !_lifetime.IsCancellationRequested) Library.Start();
         }
         catch (Exception e) { Error = e.Message; }
         finally { IsLoading = false; }
     }
     partial void OnPanelChanged(string value)
     {
+        OnPropertyChanged(nameof(FiltersOpen));
         OnPropertyChanged(nameof(AddOpen)); OnPropertyChanged(nameof(SettingsOpen)); OnPropertyChanged(nameof(PersonOpen)); OnPropertyChanged(nameof(HasPanel)); OnPropertyChanged(nameof(CompressionOpen));
         Platform.HideKeyboard();
     }
+    private void UpdateEmptyState()
+    {
+        OnPropertyChanged(nameof(ShowWelcome));
+        OnPropertyChanged(nameof(ShowNoMatches));
+    }
+    partial void OnIsLoadingChanged(bool value) => UpdateEmptyState();
+    partial void OnIsSearchingChanged(bool value) => UpdateEmptyState();
+    partial void OnHasMediaChanged(bool value) => UpdateEmptyState();
+    partial void OnIsIndexingChanged(bool value) => UpdateEmptyState();
     partial void OnMediaTypeIndexChanged(int value) => ResetResults();
-    partial void OnFolderChanged(MobileOption? value) => ResetResults();
-    partial void OnPersonChanged(MobileOption? value) => ResetResults();
+    partial void OnFolderChanged(MobileOption? oldValue, MobileOption? newValue) { if (oldValue?.Id != newValue?.Id) ResetResults(); }
+    partial void OnPersonChanged(MobileOption? oldValue, MobileOption? newValue) { if (oldValue?.Id != newValue?.Id) ResetResults(); }
     partial void OnQueryChanged(string value)
     {
         OnPropertyChanged(nameof(HasQuery));
+        ResetResults();
+    }
+    private void ResetResults()
+    {
+        OnPropertyChanged(nameof(HasFilters));
+        UpdateEmptyState();
+        if (!_ready) return;
+        ++_generation;
         _search?.Cancel(); _search?.Dispose(); _search = new();
+        IsSearching = HasQuery;
         _ = DebounceAsync(_search.Token);
     }
     partial void OnErrorChanged(string value) => OnPropertyChanged(nameof(HasError));
     private async Task DebounceAsync(CancellationToken ct)
     {
-        try { await Task.Delay(400, ct); _limit = 120; ScrollToTop?.Invoke(); await RefreshAsync(ct); }
+        try { await Task.Delay(HasQuery ? 320 : 30, ct); _limit = 120; ScrollToTop?.Invoke(); await RefreshAsync(ct); }
         catch (OperationCanceledException) { }
     }
-    private void ResetResults() { if (!_ready) return; _limit = 120; ScrollToTop?.Invoke(); QueueRefresh(); }
     public void UpdateWidth(double width)
     {
         if (width < 100) return;
@@ -172,6 +214,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     public void QueueRefresh()
     {
         if (!_ready || _refreshQueued) return;
+        if (_refreshCount != 0 || IsSearching) { _refreshPending = true; return; }
         _refreshQueued = true;
         _ = RefreshLaterAsync();
     }
@@ -182,7 +225,8 @@ public partial class MobileViewModel : ObservableObject, IDisposable
             var delay = 800 - (DateTime.UtcNow - _lastRefresh).TotalMilliseconds;
             if (delay > 0) await Task.Delay((int)delay, _lifetime.Token);
             _refreshQueued = false;
-            await RefreshAsync(_lifetime.Token);
+            if (_refreshCount != 0 || IsSearching) { _refreshPending = true; return; }
+            await RefreshAsync(_search?.Token ?? _lifetime.Token);
         }
         catch (OperationCanceledException) { }
     }
@@ -192,6 +236,11 @@ public partial class MobileViewModel : ObservableObject, IDisposable
         var generation = ++_generation;
         var query = Query.Trim(); var type = MediaTypeIndex == 1 ? "Photos" : MediaTypeIndex == 2 ? "Vidéos" : "Tout";
         var folder = Folder?.Id; var person = Person?.Id;
+        var cached = _lastEmbedding;
+        float[]? vector = null;
+        string? inferenceError = null;
+        _refreshCount++;
+        _refreshPending = false;
         try
         {
             var results = await Task.Run(async () =>
@@ -199,19 +248,32 @@ public partial class MobileViewModel : ObservableObject, IDisposable
                 if (query.Length == 0)
                     return (await Database.MediaAsync(0, _limit, type, folder: folder, ct: ct, personId: person, faceVersion: FaceEngine.Version))
                         .Select(m => new SearchResult(m, 0, null, m.ThumbnailPath)).ToList();
-                var semantic = await Database.SearchFilteredAsync(await Embeddings.GenerateTextEmbeddingAsync(query, ct), 240, type, folder, ct, person, FaceEngine.Version);
+                try { vector = cached?.Query == query ? cached.Value.Vector : await Embeddings.GenerateTextEmbeddingAsync(query, ct); }
+                catch (Exception e) when (!ct.IsCancellationRequested && e is not OperationCanceledException) { inferenceError = e.Message; }
+                ct.ThrowIfCancellationRequested();
+                IReadOnlyList<SearchResult> semantic = vector == null ? [] :
+                    await Database.SearchFilteredAsync(vector, 240, type, folder, ct, person, FaceEngine.Version);
                 var names = await Database.FilenameCandidatesAsync(query, type, folder, ct, person, FaceEngine.Version);
                 var matches = await People.SearchAsync(query, type, folder, FaceEngine.Version, .45, ct, person);
                 return matches.Select(m => new SearchResult(m.Media, m.Similarity, null, m.Media.ThumbnailPath))
                     .Concat(HybridRanking.Merge(query, semantic, names, 240)).DistinctBy(r => r.Media.Id).ToList();
             }, ct);
-            if (generation != _generation) return;
+            if (generation != _generation || ct.IsCancellationRequested) return;
+            if (vector != null) _lastEmbedding = (query, vector);
+            if (inferenceError != null) Error = Text["AiUnavailable"] + " " + inferenceError;
             _visible = results; HasMedia = results.Count != 0;
             RebuildRows();
             _lastRefresh = DateTime.UtcNow;
         }
         catch (OperationCanceledException) { }
-        catch (Exception e) { if (generation == _generation) Error = e.Message; }
+        catch (Exception e) { if (generation == _generation && !ct.IsCancellationRequested) Error = e.Message; }
+        finally
+        {
+            _refreshCount--;
+            if (generation == _generation) IsSearching = false;
+            if (_refreshPending && _refreshCount == 0) QueueRefresh();
+            ReleaseIfIdle();
+        }
     }
     private void RebuildRows(bool force = false)
     {
@@ -236,24 +298,25 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     {
         if (!_selection.Add(cell.Media.Id)) _selection.Remove(cell.Media.Id);
         cell.Selected = _selection.Contains(cell.Media.Id);
-        IsSelecting = true; SelectedCount = _selection.Count; OnPropertyChanged(nameof(SelectionLabel));
+        IsSelecting = _selection.Count > 0; SelectedCount = _selection.Count; OnPropertyChanged(nameof(SelectionLabel));
     }
     public void OpenCell(MobileCell cell)
     {
         if (IsSelecting) { SelectCell(cell); return; }
         _viewerIndex = _visible.FindIndex(r => r.Media.Id == cell.Media.Id);
+        _viewerResults = _visible;
         _ = OpenViewerAsync();
     }
     private async Task OpenViewerAsync()
     {
-        if (_viewerIndex < 0 || _viewerIndex >= _visible.Count) return;
+        if (_viewerIndex < 0 || _viewerIndex >= _viewerResults.Count) return;
         var generation = ++_viewerGeneration;
         _viewer?.Cancel(); _viewer?.Dispose(); _viewer = new();
         var ct = _viewer.Token;
         Platform.StopVideo(); VideoPlayer = null;
         var previous = Preview; Preview = null; previous?.Dispose();
         ViewerOpen = true;
-        var result = _visible[_viewerIndex]; ViewerName = result.Media.FileName;
+        var result = _viewerResults[_viewerIndex]; ViewerName = result.Media.FileName;
         try
         {
             if (result.Media.MediaType == MediaType.Video)
@@ -268,34 +331,53 @@ public partial class MobileViewModel : ObservableObject, IDisposable
         catch (OperationCanceledException) { }
         catch (Exception e) { if (generation == _viewerGeneration) Error = e.Message; }
     }
-    [RelayCommand] private void Next() { if (_viewerIndex < _visible.Count - 1) { _viewerIndex++; _ = OpenViewerAsync(); } }
+    [RelayCommand] private void Next() { if (_viewerIndex < _viewerResults.Count - 1) { _viewerIndex++; _ = OpenViewerAsync(); } }
     [RelayCommand] private void Previous() { if (_viewerIndex > 0) { _viewerIndex--; _ = OpenViewerAsync(); } }
     [RelayCommand] private void CloseViewer()
     {
         ++_viewerGeneration; _viewer?.Cancel(); Platform.StopVideo(); VideoPlayer = null; ViewerOpen = false;
+        _viewerResults = [];
         var old = Preview; Preview = null; old?.Dispose();
     }
-    [RelayCommand] private void Share() { if (ViewerOpen) Platform.Share(_visible[_viewerIndex].Media); }
+    [RelayCommand] private void Share() { if (ViewerOpen) Platform.Share(_viewerResults[_viewerIndex].Media); }
     [RelayCommand] private void ClearSearch() => Query = "";
     [RelayCommand] private void ClearSelection()
     {
         _selection.Clear(); SelectedCount = 0; IsSelecting = false; foreach (var c in Rows.SelectMany(r => r.Cells)) c.Selected = false;
         OnPropertyChanged(nameof(SelectionLabel));
     }
-    [RelayCommand] private void OpenAdd() { Error = ""; Albums.Clear(); Panel = "add"; }
-    [RelayCommand] private async Task OpenSettingsAsync() { await RefreshOptionsAsync(); Panel = "settings"; }
-    [RelayCommand] private void ClosePanel() { CancelPhotoCompression(); Panel = ""; }
-    [RelayCommand] private void Pause() => Library.TogglePause();
-    [RelayCommand] private void DismissError() => Error = "";
-    [RelayCommand] private async Task AddGalleryAsync() => await GuardAsync(async () =>
+    [RelayCommand] private void OpenAdd() { Error = ""; Albums.Clear(); OnPropertyChanged(nameof(LimitedAccess)); Panel = "add"; }
+    [RelayCommand] private void OpenFilters() => Panel = "filters";
+    [RelayCommand] private void ClearFilters()
     {
-        await Platform.AlbumsAsync(_lifetime.Token);
+        MediaTypeIndex = 0;
+        Folder = Folders.FirstOrDefault();
+        Person = Persons.FirstOrDefault();
+    }
+    [RelayCommand] private async Task OpenSettingsAsync()
+    {
+        Panel = "settings";
+        await GuardAsync(RefreshOptionsAsync);
+    }
+    [RelayCommand] private void ClosePanel() { CancelPhotoCompression(); Panel = ""; }
+    [RelayCommand] private void Pause() { Library.TogglePause(); OnPropertyChanged(nameof(PauseLabel)); }
+    [RelayCommand] private void DismissError() => Error = "";
+    [RelayCommand] private Task AddGalleryAsync() => ImportGalleryAsync(false);
+    [RelayCommand] private Task ChangeSelectionAsync() => ImportGalleryAsync(true);
+    private Task ImportGalleryAsync(bool changeSelection) => GuardAsync(async () =>
+    {
+        var firstLimitedImport = LimitedAccess && !Library.Sources().Any(s => s.Kind == "gallery");
+        await Platform.RequestGalleryAsync(changeSelection || firstLimitedImport, _lifetime.Token);
+        OnPropertyChanged(nameof(LimitedAccess));
         await Library.AddAsync(new("pixseek://gallery", Text["DeviceGallery"], "gallery"), _lifetime.Token);
         Panel = ""; await RefreshOptionsAsync();
     });
     [RelayCommand] private async Task ShowAlbumsAsync() => await GuardAsync(async () =>
     {
-        var albums = await Platform.AlbumsAsync(_lifetime.Token); Albums.Clear(); foreach (var album in albums) Albums.Add(album);
+        var albums = await Platform.AlbumsAsync(_lifetime.Token);
+        OnPropertyChanged(nameof(LimitedAccess));
+        if (albums.Count == 0) Error = Text["EmptySelection"];
+        Albums.Clear(); foreach (var album in albums) Albums.Add(album);
     });
     [RelayCommand] private async Task AddAlbumAsync(DeviceAlbum album) => await GuardAsync(async () =>
     {
@@ -314,7 +396,12 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     });
     [RelayCommand] private async Task RemoveFolderAsync(LibraryFolder folder) => await GuardAsync(async () =>
     {
-        await Library.RemoveAsync(folder, _lifetime.Token); await RefreshOptionsAsync(); await RefreshAsync();
+        Library.Stop();
+        OnPropertyChanged(nameof(PauseLabel));
+        await Library.Completion;
+        try { await Library.RemoveAsync(folder, _lifetime.Token); }
+        finally { if (foreground && !_lifetime.IsCancellationRequested) Library.Start(); }
+        await RefreshOptionsAsync(); await RefreshAsync();
     });
     [RelayCommand] private async Task ReindexAsync() => await GuardAsync(async () =>
     {
@@ -348,6 +435,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     });
     private async Task DetectAsync(IReadOnlyList<string> uris)
     {
+        if (IsDetecting || _lifetime.IsCancellationRequested) return;
         IsDetecting = true; Faces.Clear();
         try
         {
@@ -359,7 +447,7 @@ public partial class MobileViewModel : ObservableObject, IDisposable
             if (Faces.Count == 0) Error = Text["NoFacesFound"];
         }
         catch (Exception e) { Error = e.Message; }
-        finally { IsDetecting = false; }
+        finally { IsDetecting = false; ReleaseIfIdle(); }
     }
     [RelayCommand] private async Task AddPersonAsync() => await GuardAsync(async () =>
     {
@@ -377,11 +465,22 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     });
     private async Task RefreshOptionsAsync()
     {
-        var folders = await Database.FoldersAsync(); var profiles = await People.ProfilesAsync();
+        var (folders, profiles) = await Task.Run(async () =>
+            (await Database.FoldersAsync(_lifetime.Token), await People.ProfilesAsync(_lifetime.Token)), _lifetime.Token);
         var selectedFolder = Folder?.Id; var selectedPerson = Person?.Id;
         Folders.Clear(); Folders.Add(new(null, Text["AllFolders"]));
         LibraryFolders.Clear();
-        foreach (var folder in folders) { Folders.Add(new(folder.Id, folder.DisplayName)); LibraryFolders.Add(folder); }
+        foreach (var folder in folders)
+        {
+            var label = folder.Path switch
+            {
+                "pixseek://gallery" => Text["DeviceGallery"],
+                "pixseek://selection" => Text["SelectedMedia"],
+                _ => folder.DisplayName
+            };
+            Folders.Add(new(folder.Id, label));
+            LibraryFolders.Add(new(folder with { DisplayName = label }, Text));
+        }
         Folder = Folders.FirstOrDefault(f => f.Id == selectedFolder) ?? Folders[0];
         Persons.Clear(); Persons.Add(new(null, Text["AllPeople"])); Profiles.Clear();
         foreach (var profile in profiles)
@@ -400,8 +499,12 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     partial void OnLanguageIndexChanged(int value)
     {
         if (!_savingEnabled) return;
+        var type = MediaTypeIndex;
         Text.SetLanguage(new[] { "en", "fr", "it", "de", "es" }[Math.Clamp(value, 0, 4)]);
-        SavePreferences(); _ = RefreshOptionsAsync();
+        OnPropertyChanged(nameof(MediaTypes));
+        MediaTypeIndex = type;
+        OnPropertyChanged(nameof(PauseLabel));
+        SavePreferences(); _ = GuardAsync(RefreshOptionsAsync);
     }
     partial void OnFrameIntervalChanged(int value) { if (Library != null) Library.FrameInterval = Math.Clamp(value, 1, 600); SavePreferences(); }
     partial void OnMaxFramesChanged(int value) { if (Library != null) Library.MaxFrames = Math.Clamp(value, 1, 120); SavePreferences(); }
@@ -426,15 +529,36 @@ public partial class MobileViewModel : ObservableObject, IDisposable
     {
         foreground = false;
         if (Platform is not IMobilePhotoExporter { IsChoosingPhotoDestination: true }) CancelPhotoCompression();
-        Platform.StopVideo(); Library.Stop(); Platform.KeepScreenOn(false);
+        Platform.StopVideo(); Library.Stop(); Platform.KeepScreenOn(false); IsIndexing = false;
     }
     public async Task ResumeAsync()
     {
         foreground = true;
+        OnPropertyChanged(nameof(LimitedAccess));
+        OnPropertyChanged(nameof(PauseLabel));
         if (!_ready) return;
         if (photoExportCompletion != null) await photoExportCompletion.Task;
         await Library.Completion;
-        Library.Start();
+        if (foreground && !_lifetime.IsCancellationRequested) Library.Start();
     }
-    public void Dispose() { _lifetime.Cancel(); CancelPhotoCompression(); Library.Stop(); _viewer?.Cancel(); Platform.StopVideo(); Preview?.Dispose(); }
+    public void Dispose()
+    {
+        if (_lifetime.IsCancellationRequested) return;
+        _ready = false; _lifetime.Cancel(); _search?.Cancel(); CancelPhotoCompression();
+        Library.Stop(); CloseViewer();
+        _ = ReleaseAfterScanAsync();
+    }
+    private async Task ReleaseAfterScanAsync()
+    {
+        await Library.Completion;
+        ReleaseIfIdle();
+    }
+    private void ReleaseIfIdle()
+    {
+        // A running native inference can outlive its Activity and cancellation request.
+        if (_released || !_lifetime.IsCancellationRequested || _refreshCount != 0 || IsDetecting || !Library.Completion.IsCompleted) return;
+        _released = true;
+        Embeddings.Dispose();
+        FaceEngine.Dispose();
+    }
 }

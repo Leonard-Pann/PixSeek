@@ -11,7 +11,7 @@ using PixSeek.Mobile;
 namespace PixSeek.Android;
 
 [Activity(Label = "PixSeek", MainLauncher = true, Exported = true,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.KeyboardHidden | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density,
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density,
     LaunchMode = LaunchMode.SingleTop, WindowSoftInputMode = SoftInput.AdjustResize)]
 public sealed class MainActivity : AvaloniaMainActivity
 {
@@ -35,4 +35,5 @@ public sealed class MainActivity : AvaloniaMainActivity
     }
     protected override void OnPause() { MobileApp.Model?.Suspend(); base.OnPause(); }
     protected override void OnResume() { base.OnResume(); if (MobileApp.Model != null) _ = MobileApp.Model.ResumeAsync(); }
+    protected override void OnDestroy() { MobileApp.Detach(Platform); base.OnDestroy(); }
 }

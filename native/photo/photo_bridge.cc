@@ -172,6 +172,48 @@ static jxl::Status Score(const Photo& reference, const Photo& candidate, double*
 PX const char* pxp_error() { return last_error.c_str(); }
 PX uint32_t pxp_abi() { return 1; }
 #ifdef __ANDROID__
+// Android's ImageDecoder may not recognize the JXL images we export. Return a
+// bounded ARGB preview for Bitmap.createBitmap, with orientation applied by libjxl.
+PX void* pxp_jxl_preview(const uint8_t* bytes, size_t count, int max_edge, int* width, int* height) {
+  return Guard<void*>(nullptr, [&]() -> void* {
+    Require(bytes && count && max_edge > 0 && max_edge <= 4096 && width && height, "Invalid JXL request");
+    std::unique_ptr<JxlDecoder, decltype(&JxlDecoderDestroy)> dec(JxlDecoderCreate(nullptr), JxlDecoderDestroy);
+    Require(dec && JxlDecoderSubscribeEvents(dec.get(), JXL_DEC_BASIC_INFO | JXL_DEC_FULL_IMAGE) == JXL_DEC_SUCCESS,
+            "JXL decoder unavailable");
+    Require(JxlDecoderSetInput(dec.get(), bytes, count) == JXL_DEC_SUCCESS, "Invalid JXL input");
+    JxlDecoderCloseInput(dec.get());
+    JxlBasicInfo info{};
+    Require(JxlDecoderProcessInput(dec.get()) == JXL_DEC_BASIC_INFO &&
+            JxlDecoderGetBasicInfo(dec.get(), &info) == JXL_DEC_SUCCESS && info.xsize && info.ysize &&
+            uint64_t(info.xsize) * info.ysize <= (sizeof(void*) == 8 ? 32000000 : 16000000),
+            "Invalid or oversized JXL image");
+    const JxlPixelFormat format{4, JXL_TYPE_UINT8, JXL_NATIVE_ENDIAN, 0};
+    Require(JxlDecoderProcessInput(dec.get()) == JXL_DEC_NEED_IMAGE_OUT_BUFFER, "Invalid JXL frame");
+    const size_t w = info.xsize, h = info.ysize;
+    std::vector<uint8_t> rgba(w * h * 4);
+    Require(JxlDecoderSetImageOutBuffer(dec.get(), &format, rgba.data(), rgba.size()) == JXL_DEC_SUCCESS &&
+            JxlDecoderProcessInput(dec.get()) == JXL_DEC_FULL_IMAGE, "JXL decoding failed");
+    const double scale = std::min(1.0, double(max_edge) / std::max(w, h));
+    *width = std::max(1, int(w * scale));
+    *height = std::max(1, int(h * scale));
+    auto output = std::make_unique<std::vector<uint8_t>>(*width * *height * 4);
+    for (int y = 0; y < *height; ++y) {
+      for (int x = 0; x < *width; ++x) {
+        uint64_t sums[4]{};
+        size_t pixels = 0;
+        for (size_t j = y * h / *height; j < (y + 1) * h / *height; ++j)
+          for (size_t i = x * w / *width; i < (x + 1) * w / *width; ++i) {
+            for (int k = 0; k < 4; ++k) sums[k] += rgba[(j * w + i) * 4 + k];
+            ++pixels;
+          }
+        auto* dst = output->data() + (y * *width + x) * 4;
+        dst[0] = sums[2] / pixels; dst[1] = sums[1] / pixels;
+        dst[2] = sums[0] / pixels; dst[3] = sums[3] / pixels;
+      }
+    }
+    return output.release();
+  });
+}
 PX int pxp_copy_asset(JNIEnv* env,jobject java_assets,const char* name,const char* destination) {
   return Guard(0,[&] {
     Require(env && java_assets && name && destination,"Invalid asset copy request");

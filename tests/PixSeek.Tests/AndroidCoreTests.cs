@@ -7,6 +7,33 @@ namespace PixSeek.Tests;
 
 public sealed class AndroidCoreTests(TestEnvironment e) : IClassFixture<TestEnvironment>
 {
+    internal static string Fixture(TestEnvironment environment, string file)
+    {
+        var shared = Path.Combine(environment.Root, "tests", "fixtures", file);
+        return File.Exists(shared) ? shared : Path.Combine(environment.Root, "artifacts", "android", "fixtures", file);
+    }
+
+    [Fact]
+    public async Task MobileFp32_MatchesDesktopEmbeddings()
+    {
+        var assets = Path.Combine(e.Root, "artifacts", "android-fp32", "assets", "models");
+        Assert.True(File.Exists(Path.Combine(assets, "manifest.json")), "Prepare the full-precision Android assets with build/android/Build.ps1.");
+        var paths = new FaceEngineTests.FacePaths(e.Paths, assets);
+        using var android = new MobileEmbeddingService(new ModelManager(paths), e.Images);
+        using var desktop = new OnnxEmbeddingService(new ModelManager(new FaceEngineTests.FacePaths(e.Paths, Path.Combine(e.Root, "models"))),
+            e.Images, new CpuExecutionProviderFactory());
+        foreach (var query in new[] { "une forêt près de la rivière", "portrait avec lunettes de soleil", "咖啡", string.Concat(Enumerable.Repeat("un chien ", 60)) })
+        {
+            var actual = await android.GenerateTextEmbeddingAsync(query, default);
+            var reference = await desktop.GenerateTextEmbeddingAsync(query, default);
+            Assert.True(actual.Zip(reference).Sum(p => (double)p.First * p.Second) > .99999, query);
+        }
+        var file = await e.ImageAsync("android-fp32.png");
+        var image = await android.GenerateImageEmbeddingAsync(file, default);
+        var expected = await desktop.GenerateImageEmbeddingAsync(file, default);
+        Assert.True(image.Zip(expected).Sum(p => (double)p.First * p.Second) > .99999);
+    }
+
     [Fact]
     public async Task ContentUris_PreserveDisplayNames_AndReconcileWithoutDeletingOriginals()
     {
@@ -39,7 +66,7 @@ public sealed class AndroidCoreTests(TestEnvironment e) : IClassFixture<TestEnvi
         var images = new List<float[]>();
         foreach (var (file, _) in corpus)
         {
-            var vector = await engine.GenerateImageEmbeddingAsync(Path.Combine(e.Root, "tests", "fixtures", file), default);
+            var vector = await engine.GenerateImageEmbeddingAsync(Fixture(e, file), default);
             Assert.Equal(512, vector.Length); Assert.All(vector, v => Assert.True(float.IsFinite(v)));
             Assert.InRange(vector.Sum(v => (double)v * v), .999, 1.001); images.Add(vector);
         }

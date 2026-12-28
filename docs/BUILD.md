@@ -68,6 +68,14 @@ Choisir la commande correspondant à la cible. Chaque publication prépare le ru
 
 ## Android depuis Windows
 
+Les scripts de publication Android embarquent par défaut les poids FP32 de XLM-R et ViT-B/32 présents dans `models/xlmr/`. Le script [android-fp32.py](../tools/models/android-fp32.py) utilise ONNX 1.19.1 dans l’environnement de préparation, via `uv` ou avec le Python local. Il prépare une copie dans `artifacts/android-fp32/assets/`. Le téléphone lit dans `words.f32` les seules lignes du vocabulaire nécessaires à la requête.
+
+Sur un poste préparé avant la version 0.3.3, exécuter une fois `./scripts/prepare-photo-native.ps1` avant la publication rapide. Cette commande ajoute le décodeur JPEG XL aux quatre bibliothèques Android. La préparation complète ci-dessous inclut cette étape.
+
+Les tests Android utilisent les modèles INT8 et FP32 préparés ainsi que les images publiques `astronaut.png`, `chelsea.png` et `coffee.png` de scikit-image. Placer ces images dans `tests/fixtures/` ou `artifacts/android/fixtures/`, puis exécuter `dotnet test tests/PixSeek.Tests -c Release --filter "FullyQualifiedName~MobileUiTests|FullyQualifiedName~AndroidCoreTests"`.
+
+L’APK universel FP32 pèse environ 1,76 Go. Prévoir aussi 1,51 Go pour ses ressources extraites, puis de la place pour l’index et les miniatures. Lors du changement de précision, la bibliothèque est réindexée à l’ouverture. Les originaux et la sélection Android sont conservés. Pour les appareils à mémoire ou stockage limités, `./build/android/Build.ps1 -Compact` ou `./scripts/publish-android.ps1 -SkipPrepare -Compact` conserve le modèle INT8.
+
 Utiliser le workload Android, le SDK Android avec build-tools 36.0.0, un JDK 21, Git, CMake, Ninja et Python 3.11 ou plus récent compatible avec [les paquets de quantification](../tools/models/android-build-requirements.txt). Le script récupère le NDK r30. L’application cible Android 9+ et quatre ABI (arm64-v8a, armeabi-v7a, x86_64 et x86).
 
 ```powershell
